@@ -18,6 +18,7 @@ export function traits(d: TrackDef, lang: Lang) {
   const kinds = new Set(d.patches?.map((p) => p.kind));
   if (j) out.push(`${j} ${tr(lang, j > 1 ? "jumps" : "jump")}`);
   if (s) out.push(`${s} ${tr(lang, s > 1 ? "streams" : "stream")}`);
+  if (d.gravel) out.push(tr(lang, "gravel"));
   if (d.theme === "winter") out.push(tr(lang, "snow"));
   if (kinds.has("ice")) out.push(tr(lang, "ice"));
   if (kinds.has("water")) out.push(tr(lang, "puddles"));

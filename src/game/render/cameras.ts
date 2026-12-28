@@ -35,7 +35,7 @@ export class ViewCamera {
     this.posts = Array.from({ length: n }, (_, i) => {
       const s = (i / n) * track.length, k = track.s[track.index(s)].k;
       const side = k > 0 ? -1 : 1;
-      const p = track.point(s, side * (track.half + 7));
+      const p = track.point(s, side * (track.half + 3.2));
       return new THREE.Vector3(p.x, track.s[track.index(s)].y + 4.4 + (i % 3) * 1.8, p.z);
     });
   }

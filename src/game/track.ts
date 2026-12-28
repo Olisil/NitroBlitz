@@ -1,5 +1,6 @@
-import { clamp, lerp, smooth } from "./math";
+import { clamp, lerp, noise2, smooth } from "./math";
 import type { SurfaceId } from "./surface";
+import { terrainOf } from "./terrain";
 
 export type ThemeId = "summer" | "autumn" | "dusk" | "winter";
 
@@ -20,6 +21,8 @@ export interface TrackDef {
   patches?: { at: number; side: number; len: number; wide: number; kind: "water" | "oil" | "ice" }[];
   /** Run-off areas outside the kerb. */
   runoff?: { from: number; to: number; side: 1 | -1; width: number; kind: "grass" | "gravel" }[];
+  /** Stretches of loose gravel, rally style. */
+  gravel?: { from: number; to: number }[];
   /** Where the start line is painted. The grid lines up behind it. */
   start: number;
   laps: number;
@@ -36,7 +39,14 @@ export interface Sample {
   stream: number; // index of the brook, or −1
   runL: number; runR: number;
   kindL: SurfaceId; kindR: SurfaceId;
+  edgeL: Edge; edgeR: Edge;
+  dirt: boolean;
 }
+/** What lines the road: nothing, a concrete wall, or stacks of tyres that fly when hit. */
+export type Edge = "open" | "wall" | "tyres";
+export interface Stack { x: number; y: number; z: number; idx: number; up: boolean }
+/** Trees and boulders, as circles on the ground. */
+export interface Solid { x: number; z: number; r: number }
 
 export interface Ground {
   s: number;
@@ -54,6 +64,11 @@ export interface Ground {
 export const KERB = 1.15;
 export const WALL_T = 0.45;
 export const STEP = 1;
+/** The verge outside an open edge: flat for two metres, then down to the land around it. */
+export const SHOULDER = 4.4;
+export const shoulder = (e: number) => (e < 2 ? -0.025 * e : -0.05 - ((e - 2) / (SHOULDER - 2)) * 0.75);
+/** How a brook winds once it has left the road, by distance from the crossing. */
+export const meander = (v: number) => Math.sin(v * 0.07) * 5 * smooth(10, 26, Math.abs(v));
 
 export class Track {
   readonly def: TrackDef;
@@ -66,6 +81,9 @@ export class Track {
   readonly jumps: { a: number; b: number; gap: number; minSpeed: number }[] = [];
   readonly streams: { a: number; b: number; mid: number; width: number }[] = [];
   readonly patches: { s: number; d: number; len: number; wide: number; kind: "water" | "oil" | "ice"; seed: number }[] = [];
+
+  readonly stacks: Stack[] = [];
+  private solids = new Map<number, Solid[]>();
 
   constructor(def: TrackDef) {
     this.def = def;
@@ -97,7 +115,7 @@ export class Track {
       const l = Math.hypot(b[0] - a[0], b[1] - a[1]);
       this.s.push({
         x: pts[i][0], z: pts[i][1], y: pts[i][2], tx: (b[0] - a[0]) / l, tz: (b[1] - a[1]) / l,
-        k: 0, bank: 0, gap: -1, stream: -1, runL: 0.3, runR: 0.3, kindL: "asphalt", kindR: "asphalt",
+        k: 0, bank: 0, gap: -1, stream: -1, runL: 0.3, runR: 0.3, kindL: "asphalt", kindR: "asphalt", edgeL: "open", edgeR: "open", dirt: false,
       });
     }
     for (let i = 0; i < n; i++) {
@@ -155,6 +173,55 @@ export class Track {
       this.patches.push({ s: p.at * this.length, d: p.side * (this.half - 1), len: p.len, wide: p.wide, kind: p.kind, seed: this.patches.length * 7.3 + def.seed });
     }
     for (const jp of this.jumps) jp.minSpeed = this.needed(jp);
+    for (const g of def.gravel ?? []) each(g.from * this.length, g.to * this.length, (sm) => (sm.dirt = true));
+
+    // Tyre stacks outside the corners, where cars run wide. Concrete only where it is needed: by
+    // the ravines, where the lap crosses itself, and along the start.
+    this.s.forEach((sm, i) => {
+      if (Math.abs(sm.k) < 1 / 30) return;
+      for (let q = -5; q <= 9; q++) {
+        const e = this.s[(i + q + n) % n];
+        if (sm.k > 0) e.edgeR = "tyres"; else e.edgeL = "tyres";
+      }
+    });
+    const wall = (from: number, to: number) => each(from, to, (sm) => (sm.edgeL = sm.edgeR = "wall"));
+    for (const j of this.jumps) wall(j.a - 26, j.b + 30);
+    wall(this.startS - 42, this.startS + 14);
+    this.s.forEach((a, i) => {
+      if (this.s.some((b, j) => Math.abs(this.delta(i * this.ds, j * this.ds)) > 60 && (a.x - b.x) ** 2 + (a.z - b.z) ** 2 < 17 ** 2)) a.edgeL = a.edgeR = "wall";
+    });
+    // Brooks run free under open edges.
+    this.s.forEach((a, i) => { if (this.streams.some((q) => Math.abs(this.delta(q.mid, i * this.ds)) < q.width / 2 + 2)) a.edgeL = a.edgeR = "open"; });
+    for (const sg of [1, -1]) {
+      let last = { x: 1e9, z: 1e9 };
+      this.s.forEach((a, i) => {
+        if ((sg > 0 ? a.edgeL : a.edgeR) !== "tyres") return;
+        const w = this.half + KERB + (sg > 0 ? a.runL : a.runR), p = this.point(i * this.ds, sg * (w + 0.8));
+        if (Math.hypot(p.x - last.x, p.z - last.z) < 1.05) return;
+        last = p;
+        this.stacks.push({ x: p.x, y: a.y + a.bank * sg * w - 0.02, z: p.z, idx: i, up: true });
+      });
+    }
+  }
+
+  addSolids(list: Solid[]) {
+    this.solids.clear();
+    for (const o of list) for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
+      const k = (Math.floor(o.x / 8) + i + 500) * 4096 + Math.floor(o.z / 8) + j + 500;
+      (this.solids.get(k) ?? this.solids.set(k, []).get(k)!).push(o);
+    }
+  }
+  solidsNear(x: number, z: number) {
+    return this.solids.get((Math.floor(x / 8) + 500) * 4096 + Math.floor(z / 8) + 500);
+  }
+  /** The part of the lap a point really lies on, if any: used to catch short cuts. */
+  roadAt(x: number, z: number, y: number) {
+    let best = -1, bd = (this.half + 0.5) ** 2;
+    this.s.forEach((p, i) => {
+      const e = (p.x - x) ** 2 + (p.z - z) ** 2;
+      if (e < bd && p.gap < 0 && Math.abs(p.y - y) < 3) (bd = e), (best = i);
+    });
+    return best;
   }
 
   wrap(s: number) {
@@ -226,20 +293,39 @@ export class Track {
     const bank = lerp(a.bank, b.bank, f);
     const slope = (b.y - a.y) / this.ds;
     let h = lerp(a.y, b.y, f) + bank * d;
-    let surface: SurfaceId = this.def.theme === "winter" ? "snow" : "asphalt";
-    if (ad > this.half + KERB) surface = left ? a.kindL : a.kindR;
-    else if (ad > this.half - 0.05) {
+    const winter = this.def.theme === "winter", wild: SurfaceId = winter ? "powder" : "grass";
+    let surface: SurfaceId = winter ? "snow" : a.dirt ? "dirt" : "asphalt";
+    let gx = slope * a.tx + bank * a.tz, gz = slope * a.tz - bank * a.tx, gap = a.gap;
+    const lim = this.half + KERB + run, e = ad - lim;
+    if (e > 0 && gap < 0 || e > 2) {
+      // Off the road: the verge, then the open land.
+      const land = terrainOf(this), hs = lerp(a.y, b.y, f) + bank * lim * (left ? 1 : -1) + shoulder(e), ht = land.height(x, z);
+      gap = -1;
+      surface = wild;
+      h = e < SHOULDER ? Math.max(hs, ht) : ht;
+      if (e >= SHOULDER || ht > hs) {
+        gx = (land.height(x + 0.6, z) - land.height(x - 0.6, z)) / 1.2;
+        gz = (land.height(x, z + 0.6) - land.height(x, z - 0.6)) / 1.2;
+      } else (gx = slope * a.tx), (gz = slope * a.tz);
+      for (const st of this.streams) {
+        const p = this.point(st.mid), v = (x - p.x) * p.tz - (z - p.z) * p.tx;
+        if (Math.abs(v) < 80 && Math.abs((x - p.x) * p.tx + (z - p.z) * p.tz - meander(v)) < st.width / 2 + 0.3) surface = "water";
+      }
+    } else if (ad > this.half + KERB) surface = left ? a.kindL : a.kindR;
+    else if (ad > this.half - 0.05 && !a.dirt) {
       surface = "kerb";
       h += 0.05 * Math.sin(clamp((ad - this.half) / KERB, 0, 1) * Math.PI);
     }
-    if (a.stream >= 0) surface = "water";
-    else if (ad < this.half) surface = this.patchAt(at.s, d) ?? surface;
+    if (e <= 0) {
+      if (a.stream >= 0) surface = "water";
+      else if (ad < this.half) surface = this.patchAt(at.s, d) ?? surface;
+    }
+    if (surface === "dirt" || surface === "grass") h += (noise2(x * 0.8, z * 0.8) - 0.5) * (surface === "dirt" ? 0.045 : 0.09);
     out.s = at.s; out.d = d; out.h = h; out.idx = at.idx;
     out.surface = surface;
-    out.gap = a.gap;
-    out.wall = this.half + KERB + run;
-    out.gx = slope * a.tx + bank * a.tz;
-    out.gz = slope * a.tz - bank * a.tx;
+    out.gap = gap;
+    out.wall = lim;
+    out.gx = gx; out.gz = gz;
     return out;
   }
 

@@ -1,7 +1,7 @@
 import { clamp, lerp } from "./math";
 import { CAR } from "./physics";
 import { GRAVITY, type Track } from "./track";
-import { grip, type Weather } from "./surface";
+import { grip, LATERAL, type Weather } from "./surface";
 
 /** The racing line: lateral place and best speed for every metre of the lap. */
 export interface RacingLine {
@@ -56,7 +56,7 @@ export function racingLine(t: Track, weather: Weather): RacingLine {
   }
 
   const surf = t.s.map((s, i) =>
-    s.stream >= 0 ? ("water" as const) : t.patchAt(i * t.ds, off[i]) ?? (t.def.theme === "winter" ? ("snow" as const) : ("asphalt" as const)));
+    s.stream >= 0 ? ("water" as const) : t.patchAt(i * t.ds, off[i]) ?? (t.def.theme === "winter" ? ("snow" as const) : s.dirt ? ("dirt" as const) : ("asphalt" as const)));
   const mu = (i: number, v: number) => {
     // Tyres are still wet for a while after a brook.
     let wet = weather === "rain" ? 0.4 : 0;
@@ -71,13 +71,13 @@ export function racingLine(t: Track, weather: Weather): RacingLine {
     let v = 60;
     for (let it = 0; it < 12; it++) {
       const g = GRAVITY + 1.3e-3 * v * v;
-      v = lerp(v, Math.min(60, Math.sqrt((mu(i, v) * g) / Math.max(1e-4, Math.abs(k[i])))), 0.6);
+      v = lerp(v, Math.min(60, Math.sqrt((mu(i, v) * LATERAL * g) / Math.max(1e-4, Math.abs(k[i])))), 0.6);
     }
     speed[i] = v;
   }
   const free = (i: number, v: number) => {
     const m = mu(i, v) * (GRAVITY + 1.3e-3 * v * v);
-    return Math.sqrt(Math.max(0.04, 1 - ((v * v * Math.abs(k[i])) / m) ** 2)) * m;
+    return Math.sqrt(Math.max(0.04, 1 - ((v * v * Math.abs(k[i])) / (m * LATERAL)) ** 2)) * m;
   };
   const flight = new Uint8Array(n);
   for (const j of t.jumps) span(j.a - 3, j.b + 14, (i) => (flight[i] = 1));

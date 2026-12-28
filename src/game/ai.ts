@@ -1,6 +1,6 @@
 import { clamp, lerp, wrapAngle } from "./math";
 import type { RacingLine } from "./line";
-import { CAR, type Car, type Controls } from "./physics";
+import { CAR, steerReach, type Car, type Controls } from "./physics";
 import type { Track } from "./track";
 import trained from "./trained.json";
 
@@ -24,9 +24,9 @@ export const EXPERT: Brain = trained.expert;
  * drive the same cars with the same tyres as you: there is no hidden power or grip.
  */
 export const LEVELS: Record<Level, { pace: [number, number]; error: number; wander: number; follow: number }> = {
-  easy: { pace: [0.57, 0.73], error: 0.05, wander: 0.7, follow: 0.07 },
-  medium: { pace: [0.66, 0.82], error: 0.03, wander: 0.45, follow: 0.06 },
-  hard: { pace: [0.78, 0.93], error: 0.012, wander: 0.2, follow: 0.03 },
+  easy: { pace: [0.48, 0.64], error: 0.05, wander: 0.7, follow: 0.07 },
+  medium: { pace: [0.56, 0.72], error: 0.03, wander: 0.45, follow: 0.06 },
+  hard: { pace: [0.7, 0.85], error: 0.012, wander: 0.2, follow: 0.03 },
 };
 
 export const RAYS = [-1.25, -0.8, -0.45, -0.2, 0, 0.2, 0.45, 0.8, 1.25];
@@ -95,10 +95,10 @@ export class Driver {
     const eta = wrapAngle(Math.atan2(p.x - car.x, p.z - car.z) - car.yaw);
     const dist = Math.hypot(p.x - car.x, p.z - car.z);
     const kap = (2 * Math.sin(eta)) / Math.max(4, dist);
-    const reach = Math.min(0.56, ((CAR.front + CAR.rear) * 15) / Math.max(1, v * v) + 0.15);
+    const reach = steerReach(v);
     const slide = v > 4 ? Math.atan2(car.vl, car.vf) : 0;
-    const need = Math.atan(kap * (CAR.front + CAR.rear)) + kap * v * v * 0.007;
-    out.steer = clamp((need * b.gain - slide * 0.62 - (car.wy - kap * v) * b.damp) / reach, -1, 1);
+    const need = Math.atan(kap * (CAR.front + CAR.rear)) + kap * v * v * 0.0045;
+    out.steer = clamp((need * b.gain - (car.wy - kap * v) * b.damp) / reach, -1, 1);
 
     // Speed: the slowest thing the line asks for within reach of the brakes.
     let pace = this.pace * b.pace;
@@ -139,7 +139,7 @@ export class Driver {
       this.back -= dt;
       out.throttle = 0; out.brake = 1; out.steer = -Math.sign(eta || 1) * 0.8;
     }
-    if (this.stuck > 4 || (Math.abs(wrapAngle(car.yaw - t.point(car.s).yaw)) > 2 && car.speed < 3 && this.stuck > 2)) {
+    if (this.stuck > 3 || (Math.abs(wrapAngle(car.yaw - t.point(car.s).yaw)) > 2 && car.speed < 3 && this.stuck > 2)) {
       car.recover();
       this.stuck = this.back = 0;
     }

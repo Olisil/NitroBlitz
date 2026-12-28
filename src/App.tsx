@@ -116,7 +116,6 @@ export default function App() {
       <header className="topbar app-header home-header">
         <div className="app-header-start">
           <a className="app-logo" href="#" aria-label="NitroBlitz" onClick={(e) => { e.preventDefault(); if (screen !== "menu" && screen !== "loading") toMenu(); }}><Logo /></a>
-          <nav className="breadcrumb hide-narrow" aria-label="Breadcrumb"><span className="crumb-current">{t("tagline")}</span></nav>
         </div>
         <div className="topbar-end">
           <HeaderNav />

@@ -1,6 +1,6 @@
 import { clamp, lerp, wrapAngle } from "./math";
 import { GRAVITY, type Ground, type Track } from "./track";
-import { grip, SURFACES, type SurfaceId, type Weather } from "./surface";
+import { grip, LATERAL, SURFACES, type SurfaceId, type Weather } from "./surface";
 
 export interface Controls {
   /** −1 right … 1 left */
@@ -23,10 +23,10 @@ export interface CarSpec {
 }
 
 export const SPECS: CarSpec[] = [
-  { id: "falk", name: "Falk", drive: "RWD", power: 1.03, grip: 1.0, mass: 1.0 },
-  { id: "orkan", name: "Orkan", drive: "AWD", power: 0.99, grip: 1.0, mass: 1.04 },
-  { id: "varg", name: "Varg", drive: "RWD", power: 1.06, grip: 0.98, mass: 1.02 },
-  { id: "sork", name: "Sork", drive: "FWD", power: 0.99, grip: 1.03, mass: 0.96 },
+  { id: "vento", name: "Turbolina", drive: "RWD", power: 1.03, grip: 1.0, mass: 1.0 },
+  { id: "donner", name: "Donner GT", drive: "AWD", power: 0.99, grip: 1.0, mass: 1.04 },
+  { id: "notturno", name: "Notturno", drive: "RWD", power: 1.06, grip: 0.98, mass: 1.02 },
+  { id: "piccolo", name: "Piccolo", drive: "FWD", power: 0.99, grip: 1.03, mass: 0.96 },
 ];
 
 export interface Wheel {
@@ -45,6 +45,11 @@ export interface Wheel {
 export const CAR = { len: 4.75, wid: 1.98, wheelR: 0.34, front: 1.38, rear: 1.36, track: 0.84, hcg: 0.4 };
 const M = 1150, REST = 0.62, K = 62000, C = 5200, P0 = 372000, FMAX = 11800, BRAKE = 17500, DRAG = 0.85;
 export const RIDE = REST - (M * GRAVITY) / 4 / K; // height of the body origin over the road at rest
+
+/** Largest useful steering angle at a speed: full lock when slow, the tyres' limit when fast. */
+export const steerReach = (v: number) => Math.min(0.62, 86 / Math.max(1, v * v) + 0.175);
+/** Seconds off the road before the car is put back. */
+export const OFF_LIMIT = 5;
 
 const g0 = (): Ground => ({ s: 0, d: 0, h: 0, gx: 0, gz: 0, surface: "asphalt", gap: -1, wall: 8, idx: 0 });
 
@@ -72,6 +77,13 @@ export class Car {
   drift = 0;
   brakeLight = 0;
   resets = 0;
+  /** Seconds spent off the road without a break, and why the car was last put back. */
+  offTime = 0;
+  cut = 0;
+  /** Tyre stacks knocked over in this step. */
+  readonly smashed: number[] = [];
+  private roadS = 0;
+  private look = 0;
   readonly wheels: Wheel[];
   private readonly g = g0();
   private lastS = 0;
@@ -91,13 +103,14 @@ export class Car {
     this.steer = this.steerInput = 0;
     this.idx = this.track.index(s);
     this.s = this.lastS = this.track.wrap(s); this.d = d;
-    this.fallen = 0; this.airborne = false; this.airTime = 0;
+    this.fallen = 0; this.airborne = false; this.airTime = 0; this.offTime = 0; this.roadS = this.s;
   }
 
   /** Back on the road; after a ravine that is on its far side, so nobody gets stuck before it. */
   recover() {
     const t = this.track;
     let s = this.s;
+    if (this.offTime > 0) s = this.roadS;
     for (const j of t.jumps) {
       const into = t.delta(j.a, s);
       if (into > -4 && into < j.gap + 5) s = j.b + 5;
@@ -128,12 +141,13 @@ export class Car {
     this.vf = vf; this.vl = vl; this.speed = speed;
 
     // Steering: keys are eased in, and at speed the wheels turn only as far as the tyres can use.
-    this.steerInput += clamp(c.steer - this.steerInput, -dt * (c.steer === 0 ? 9 : 6.5), dt * (c.steer === 0 ? 9 : 6.5));
+    this.steerInput += clamp(c.steer - this.steerInput, -dt * 11, dt * 11);
     const slide = speed > 4 && vf > 0 ? Math.atan2(vl, vf) : 0;
-    const reach = Math.min(0.56, (CAR.front + CAR.rear) * 15 / Math.max(1, vf * vf) + 0.15);
+    const reach = steerReach(vf);
+    const loose = Math.sign(slide) * Math.max(0, Math.abs(slide) - 0.13);
     // The car helps by steering into a slide, about as much as a relaxed driver would.
-    const target = clamp(this.steerInput * reach + slide * 0.62 - this.wy * 0.035, -0.62, 0.62);
-    this.steer += clamp(target - this.steer, -dt * 7, dt * 7);
+    const target = clamp(this.steerInput * reach + loose * 0.75 - this.wy * 0.01, -0.66, 0.66);
+    this.steer += clamp(target - this.steer, -dt * 9, dt * 9);
 
     let throttle = c.throttle, brake = c.brake, reverse = 0;
     if (c.brake > 0 && vf < 1.2 && c.throttle < 0.1) {
@@ -143,7 +157,7 @@ export class Car {
     if (vf < -0.8 && c.throttle > 0) brake = Math.max(brake, c.throttle);
     this.brakeLight = brake > 0.05 || c.handbrake ? 1 : 0;
 
-    const drive = Math.min(FMAX, (P0 * sp.power) / Math.max(6, Math.abs(vf))) * throttle - (vf > -9 ? 7000 * reverse : 0);
+    const drive = Math.min(FMAX, (P0 * sp.power) / Math.max(6, Math.abs(vf))) * throttle * (1 - 0.5 * Math.abs(this.steerInput) * clamp((vf - 17) / 9, 0, 1)) - (vf > -9 ? 7000 * reverse : 0);
     const share = sp.drive === "RWD" ? [0, 0.5] : sp.drive === "FWD" ? [0.5, 0] : [0.2, 0.3];
 
     let Fx = 0, Fz = 0, Fy = 0, Tz = 0, Tp = 0, Tr = 0, contacts = 0, gaps = 0, drag = 0, splashDrag = 0, maxSlip = 0;
@@ -202,12 +216,15 @@ export class Car {
         fl = Math.sign(fl) * cap * (0.96 - 0.12 * over);
         side *= 0.8 - 0.2 * over;
       } else side *= Math.sqrt(Math.max(0.12, 1 - (fl / Math.max(1, cap)) ** 2 * 0.9));
+      // Power steers the back: on the throttle a driven rear axle holds the road a little less.
+      if (!front && share[1] > 0.4) side *= 1 - 0.06 * throttle * Math.abs(this.steerInput) * clamp((speed - 7) / 6, 0, 1);
+      if (!front) side *= lerp(0.6, 1, clamp((mu - 0.85) / 0.5, 0, 1));
       const alpha = Math.atan2(rl, Math.abs(rf) + 0.6);
       const a = Math.abs(alpha) / 0.145;
       // Tyre curve: climbs to its best at about 8 degrees of slip, then gives way softly.
       const shape = a < 1 ? a * (1.5 - 0.5 * a * a) : 1 - 0.2 * clamp((a - 1) / 3.2, 0, 1);
-      let ft = -Math.sign(rl) * Math.min(cap * shape * side, Math.abs(rl) * hold * 0.55);
-      w.slip = Math.max(Math.abs(rl) * (a > 1.05 ? 1 : 0), c.handbrake && !front ? Math.abs(rf) : 0, w.spin);
+      let ft = -Math.sign(rl) * Math.min(cap * LATERAL * shape * side, Math.abs(rl) * hold * 0.55);
+      w.slip = Math.max(Math.abs(rl) * clamp((a - 0.8) / 0.35, 0, 1), c.handbrake && !front ? Math.abs(rf) : 0, w.spin);
       maxSlip = Math.max(maxSlip, w.slip);
       const bf = fl * cd - ft * sd, bl = fl * sd + ft * cd;
       Fx += bf * sin + bl * cos;
@@ -239,6 +256,19 @@ export class Car {
     const deep = Math.abs(slide) - (c.handbrake ? 0.75 : 0.3);
     if (deep > 0 && contacts > 2) Tz += Iz * Math.sign(slide) * Math.min(1, deep / 0.35) * Math.min(1, speed / 10) * 9.5;
 
+    // A light hand on the yaw: the car answers the wheel at once instead of waiting for the tyres.
+    if (contacts > 2 && vf > 1) {
+      const most = Math.min(vf / 5.2, 26 / Math.max(4, vf));
+      const rough = SURFACES[this.wheels[0].surface].mu / SURFACES.asphalt.mu;
+      Tz += Iz * (this.steerInput * most * rough - this.wy) * (this.steerInput ? 3.2 : 1.4) * rough * (Math.abs(slide) > 0.25 || c.handbrake ? 0.25 : 1);
+    }
+
+    // A slide held on the throttle carries its speed instead of scrubbing it all off.
+    if (contacts > 2 && throttle > 0 && vf > 4 && Math.abs(slide) > 0.12) {
+      const keep = m * GRAVITY * 0.4 * throttle * Math.min(1, (Math.abs(slide) - 0.12) / 0.22) * clamp((26 - speed) / 8, 0, 1) * Math.min(1, SURFACES[this.wheels[2].surface].mu);
+      Fx += (this.vx / speed) * keep; Fz += (this.vz / speed) * keep;
+    }
+
     const down = 1.5 * speed * speed * (contacts > 0 ? 1 : 0);
     const air = DRAG * speed + (drag * m) / Math.max(1, speed) * (speed > 0.2 ? 1 : 0) * Math.min(1, speed) + splashDrag * m * 1.6;
     Fx -= this.vx * air; Fz -= this.vz * air;
@@ -258,16 +288,36 @@ export class Car {
     this.idx = gnd.idx; this.s = gnd.s; this.d = gnd.d;
     this.progress += t.delta(this.lastS, gnd.s);
     this.lastS = gnd.s;
+    const off = Math.abs(gnd.d) - (t.half + 1.15), wild = Math.abs(gnd.d) > gnd.wall + 0.6;
     if (gnd.gap < 0) {
       const floor = gnd.h + 0.2;
-      if (this.y < floor - 0.75 && gaps > 0) return this.drop();
-      if (this.y < floor - 0.75 && this.airTime > 0.1) return this.drop();
+      if (wild) {
+        // Open land: steep banks stop the car, and the sea swallows it.
+        if (gnd.h < 0.1 && this.y < 0.7) return this.drop();
+        const climb = Math.hypot(gnd.gx, gnd.gz);
+        if (climb > 0.75) {
+          const nx = -gnd.gx / climb, nz = -gnd.gz / climb, vn = this.vx * nx + this.vz * nz;
+          if (vn < 0 && this.y < gnd.h + 0.9) { this.vx -= nx * vn * 0.25; this.vz -= nz * vn * 0.25; this.impact = Math.max(this.impact, clamp((-vn - 4) / 40, 0, 0.5)); }
+        }
+      } else if (this.y < floor - 0.75 && (gaps > 0 || this.airTime > 0.1)) return this.drop();
       if (this.y < floor) {
         this.y = floor;
         if (this.vy < 0) this.vy *= -0.12;
       }
     } else if (this.y < gnd.h - 1.6) return this.drop();
     this.walls(gnd);
+    this.bump();
+
+    // Off the road for too long, or back on it somewhere else: put back where it left.
+    if (off > 0) {
+      this.offTime += dt;
+      if (this.offTime > OFF_LIMIT) return this.recover();
+      if (wild && ++this.look % 12 === 0) {
+        const i = t.roadAt(this.x, this.z, this.y);
+        if (i >= 0 && Math.abs(t.delta(i * t.ds, this.roadS)) > 40) { this.cut = 2; return this.recover(); }
+      }
+    } else if (contacts > 0) { this.offTime = 0; this.roadS = this.s; }
+    this.cut = Math.max(0, this.cut - dt);
 
     this.engine(throttle, maxSlip, dt);
     this.scrape = Math.max(0, this.scrape - dt * 5);
@@ -286,16 +336,20 @@ export class Car {
     const lx = p.tz, lz = -p.tx; // left normal of the road
     const sin = Math.sin(this.yaw), cos = Math.cos(this.yaw);
     let deep = 0, rx = 0, rz = 0, sgn = 0;
+    const inside = Math.abs(gnd.d) < gnd.wall + 0.2;
+    if (Math.abs(gnd.d) > gnd.wall + 4) return;
     for (const [a, b] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
       const ox = (sin * a * CAR.len + cos * b * CAR.wid) / 2, oz = (cos * a * CAR.len - sin * b * CAR.wid) / 2;
       // Corner in lap terms: near enough with the centre's own cross-section and curvature.
-      const u = ox * p.tx + oz * p.tz;
-      const d = gnd.d + ox * lx + oz * lz + 0.5 * p.k * u * u * -1;
-      const run = d > 0 ? p.runL : p.runR;
-      const over = Math.abs(d) - (t.half + 1.15 + run);
-      if (over > deep) (deep = over), (rx = ox), (rz = oz), (sgn = Math.sign(d));
+      const u = ox * p.tx + oz * p.tz, q = t.s[(gnd.idx + Math.round(u) + t.n) % t.n];
+      const d = gnd.d + ox * lx + oz * lz - 0.5 * p.k * u * u;
+      if (q.gap < 0 && (d > 0 ? q.edgeL : q.edgeR) !== "wall") continue;
+      const lim = t.half + 1.15 + (d > 0 ? q.runL : q.runR);
+      const over = inside ? Math.abs(d) - lim : lim + 0.45 - Math.abs(d);
+      if (over > deep) (deep = over), (rx = ox), (rz = oz), (sgn = inside ? Math.sign(d) : -Math.sign(d));
     }
     if (!deep) return;
+    deep = Math.min(deep, 0.12);
     const nx = -lx * sgn, nz = -lz * sgn;
     this.x += nx * deep; this.z += nz * deep;
     const vx = this.vx + this.wy * rz, vz = this.vz - this.wy * rx;
@@ -310,6 +364,38 @@ export class Car {
     this.wy += ((j * rn + jt * rt) / Iz) * 0.75;
     this.impact = Math.max(this.impact, clamp((-vn - 1) / 11, 0, 1));
     this.scrape = Math.min(1, Math.max(this.scrape, Math.abs(vt) / 22));
+  }
+
+  /** Tyre stacks give way and fly; trees and boulders do not. */
+  private bump() {
+    const t = this.track, sin = Math.sin(this.yaw), cos = Math.cos(this.yaw);
+    const near = (x: number, z: number, r: number) => {
+      const dx = x - this.x, dz = z - this.z, f = dx * sin + dz * cos, l = dx * cos - dz * sin;
+      const cf = clamp(f, -CAR.len / 2, CAR.len / 2), cl = clamp(l, -CAR.wid / 2, CAR.wid / 2), e = Math.hypot(f - cf, l - cl);
+      return e < r ? { e, f, l, cf, cl } : null;
+    };
+    if (Math.abs(this.d) > t.half - 0.5) for (let i = 0; i < t.stacks.length; i++) {
+      const s = t.stacks[i];
+      if (!s.up || Math.abs(s.x - this.x) > 3.4 || Math.abs(s.z - this.z) > 3.4 || this.y > s.y + 1.7 || !near(s.x, s.z, 0.42)) continue;
+      s.up = false;
+      this.smashed.push(i);
+      this.impact = Math.max(this.impact, clamp(this.speed / 60, 0.08, 0.4));
+      this.vx *= 0.93; this.vz *= 0.93; this.wy *= 0.95;
+    }
+    for (const o of t.solidsNear(this.x, this.z) ?? []) {
+      const h = near(o.x, o.z, o.r);
+      if (!h) continue;
+      let nf = h.cf - h.f, nl = h.cl - h.l;
+      if (h.e < 1e-3) (nf = -h.f), (nl = -h.l);
+      const len = Math.hypot(nf, nl) || 1, nx = (nf * sin + nl * cos) / len, nz = (nf * cos - nl * sin) / len;
+      this.x += nx * (o.r - h.e); this.z += nz * (o.r - h.e);
+      const vn = this.vx * nx + this.vz * nz;
+      if (vn >= 0) continue;
+      const rx = h.cf * sin + h.cl * cos, rz = h.cf * cos - h.cl * sin;
+      this.vx -= nx * vn * 1.25; this.vz -= nz * vn * 1.25;
+      this.wy += clamp((-vn * (rz * nx - rx * nz)) / 3.5, -2, 2);
+      this.impact = Math.max(this.impact, clamp((-vn - 1) / 11, 0, 1));
+    }
   }
 
   private engine(throttle: number, slip: number, dt: number) {

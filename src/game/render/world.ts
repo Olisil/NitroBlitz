@@ -1,8 +1,9 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { clamp, fbm, lerp, noise2, rng, smooth } from "../math";
-import { KERB, patchEdge, WALL_T, type ThemeId, type Track } from "../track";
+import { KERB, meander, patchEdge, SHOULDER, shoulder, WALL_T, type Solid, type ThemeId, type Track } from "../track";
 import type { Weather } from "../surface";
+import { terrainOf } from "../terrain";
 import { banner, grain, roadTexture, waterNormal } from "./textures";
 
 export interface Theme {
@@ -53,6 +54,10 @@ export class World {
   private readonly waters: THREE.Texture[] = [];
   private readonly lamps: THREE.MeshStandardMaterial[] = [];
 
+  private shade!: (x: number, z: number, y: number, up: number) => THREE.Color;
+  private landMat: THREE.Material | null = null;
+  private readonly solids: Solid[] = [];
+
   constructor(readonly track: Track, readonly scene: THREE.Scene, weather: Weather, quality: Quality) {
     const th = (this.theme = THEMES[track.def.theme]);
     const xs = track.s.map((p) => p.x), zs = track.s.map((p) => p.z);
@@ -81,11 +86,12 @@ export class World {
     S.bias = -0.0004; S.normalBias = 0.12; S.radius = 2;
     this.group.add(sun, sun.target);
 
-    const terrain = this.terrain(quality);
+    const terrain = this.terrain();
     this.road(weather);
     this.water(rain);
     this.plants(terrain, quality);
     this.startGate();
+    track.addSolids(this.solids);
     scene.add(this.group);
   }
 
@@ -145,77 +151,13 @@ export class World {
 
   /* -------------------------------------------------------------- terrain */
 
-  private terrain(quality: Quality) {
-    const t = this.track, th = this.theme, b = this.bounds, seed = t.def.seed;
-    const M = 62, cell = quality === "high" ? 1.35 : 2;
-    const nx = Math.ceil((b.x1 - b.x0 + 2 * M) / cell), nz = Math.ceil((b.z1 - b.z0 + 2 * M) / cell);
-    const X = (i: number) => b.x0 - M + i * cell, Z = (j: number) => b.z0 - M + j * cell;
-    // Buckets make the nearest-road search quick.
-    const B = 12, buckets = new Map<number, number[]>();
-    const key = (x: number, z: number) => Math.floor(x / B) * 4096 + Math.floor(z / B);
-    t.s.forEach((p, i) => { const k = key(p.x, p.z); (buckets.get(k) ?? buckets.set(k, []).get(k)!).push(i); });
-
-    const ravines = t.jumps.map((j) => ({ p: t.point((j.a + j.b) / 2), half: j.gap / 2 - 0.4 }));
-    const brooks = t.streams.map((s) => ({ p: t.point(s.mid), half: s.width / 2 }));
-
-    // Beds are cut freely beside their own crossing, but never undermine another part of the lap.
-    const own = t.s.map((_, i) => t.jumps.some((j) => Math.abs(t.delta((j.a + j.b) / 2, i * t.ds)) < 42) || t.streams.some((q) => Math.abs(t.delta(q.mid, i * t.ds)) < 34));
-    const height = (x: number, z: number) => {
-      let other = 1e9, bd = 1e9, ws = 0, hs = 0, low = 1e9, gapD = 1e9;
-      const bx = Math.floor(x / B), bz = Math.floor(z / B);
-      for (let r = 0; r <= 6 && (r < 2 || bd > (r - 1) * B); r++) {
-        for (let i = -r; i <= r; i++) for (let k = -r; k <= r; k++) {
-          if (Math.max(Math.abs(i), Math.abs(k)) !== r) continue;
-          for (const q of buckets.get((bx + i) * 4096 + bz + k) ?? []) {
-            const p = t.s[q];
-            const d = Math.hypot(p.x - x, p.z - z);
-            if (p.gap >= 0) { gapD = Math.min(gapD, d); continue; }
-            const side = (x - p.x) * p.tz - (z - p.z) * p.tx;
-            const e = d - t.half - KERB - WALL_T - (side > 0 ? p.runL : p.runR);
-            if (e < bd) bd = e;
-            if (!own[q] && e < other) other = e;
-            if (e < 1.7) low = Math.min(low, p.y + Math.min(0, p.bank * side));
-            const w = 1 / (Math.max(0.3, e) ** 3);
-            ws += w; hs += w * p.y;
-          }
-        }
-      }
-      const isl = 26 + fbm(x / 34 + seed, z / 34) * 30;
-      const base = ws ? hs / ws : 6;
-      let h = base;
-      // Knolls away from the road, and the odd outcrop.
-      const away = smooth(2, 16, bd);
-      h += away * ((fbm(x / 26 + seed, z / 26 + 7) - 0.42) * 8 + Math.max(0, noise2(x / 13, z / 13 + seed) - 0.62) * 13);
-      h += (noise2(x / 3.2, z / 3.2) - 0.5) * 0.5 * smooth(0.5, 3, bd);
-      // The island ends in cliffs.
-      const out = smooth(isl - 9, isl + 5, bd);
-      h = lerp(h, -9 + noise2(x / 7, z / 7) * 3, out);
-      const shield = smooth(0.8, 7, other);
-      for (const r of ravines) {
-        const u = Math.abs((x - r.p.x) * r.p.tx + (z - r.p.z) * r.p.tz + (noise2(x / 9, z / 9 + 3) - 0.5) * 5 * smooth(9, 20, Math.abs((x - r.p.x) * r.p.tz - (z - r.p.z) * r.p.tx)));
-        const v = Math.abs((x - r.p.x) * r.p.tz - (z - r.p.z) * r.p.tx);
-        const edge = smooth(r.half + 1.6, r.half - 0.9, u);
-        const reach = 1 - smooth(52, 74, v);
-        const near = shield;
-        h = lerp(h, -3 + noise2(x / 4, z / 4) * 1.6, edge * reach * near);
-      }
-      for (const r of brooks) {
-        const v = (x - r.p.x) * r.p.tz - (z - r.p.z) * r.p.tx;
-        const u = Math.abs((x - r.p.x) * r.p.tx + (z - r.p.z) * r.p.tz - meander(v));
-        const cut = smooth(r.half + 1.8, r.half - 0.6, u) * (1 - smooth(60, 80, Math.abs(v)));
-        h -= cut * 1.25 * shield;
-      }
-      if (low < 1e8) h = Math.min(h, low - 0.45);
-      return { h, bd, gapD, base };
-    };
-
-    const pos = new Float32Array((nx + 1) * (nz + 1) * 3), colr = new Float32Array(pos.length);
-    const H = new Float32Array((nx + 1) * (nz + 1)), D = new Float32Array(H.length);
+  private terrain() {
+    const t = this.track, th = this.theme, seed = t.def.seed, L = terrainOf(t);
+    const { nx, nz, cell, H } = L, X = (i: number) => L.x0 + i * cell, Z = (j: number) => L.z0 + j * cell;
+    const pos = new Float32Array(H.length * 3), colr = new Float32Array(H.length * 3);
     for (let j = 0; j <= nz; j++) for (let i = 0; i <= nx; i++) {
       const q = j * (nx + 1) + i;
-      const { h, bd } = height(X(i), Z(j));
-      H[q] = h; D[q] = bd;
-      pos[q * 3] = X(i); pos[q * 3 + 1] = h; pos[q * 3 + 2] = Z(j);
+      pos[q * 3] = X(i); pos[q * 3 + 1] = H[q]; pos[q * 3 + 2] = Z(j);
     }
     const idx = new Uint32Array(nx * nz * 6);
     let w = 0;
@@ -232,17 +174,18 @@ export class World {
     geo.computeVertexNormals();
     const nrm = geo.attributes.normal as THREE.BufferAttribute;
     const G = th.grass.map(col), K = th.rock.map(col), moss = col(th.moss), c = new THREE.Color();
-    for (let q = 0; q < H.length; q++) {
-      const x = pos[q * 3], z = pos[q * 3 + 2], up = nrm.getY(q);
+    const shade = (x: number, z: number, y: number, up: number) => {
       const n = fbm(x / 9, z / 9 + seed), m = noise2(x / 2.3, z / 2.3);
       const steep = smooth(0.86, 0.66, up + (m - 0.5) * 0.12);
       c.copy(G[0]).lerp(G[1], smooth(0.4, 0.7, n)).lerp(G[2], smooth(0.55, 0.85, m) * 0.6);
-      const rock = new THREE.Color().copy(K[0]).lerp(K[1], n).lerp(K[2], smooth(0.5, 0.9, noise2(x / 3 + H[q] * 0.7, z / 3)) * 0.8);
+      const rock = new THREE.Color().copy(K[0]).lerp(K[1], n).lerp(K[2], smooth(0.5, 0.9, noise2(x / 3 + y * 0.7, z / 3)) * 0.8);
       const lip = smooth(0.9, 0.8, up) * (1 - steep);
       c.lerp(moss, lip * 0.7).lerp(rock, steep);
-      if (H[q] < 0.8) c.lerp(K[2], 0.35);
-      c.toArray(colr, q * 3);
-    }
+      if (y < 0.8) c.lerp(K[2], 0.35);
+      return c;
+    };
+    for (let q = 0; q < H.length; q++) shade(pos[q * 3], pos[q * 3 + 2], H[q], nrm.getY(q)).toArray(colr, q * 3);
+    this.shade = shade; this.landMat = null;
     geo.setAttribute("color", new THREE.BufferAttribute(colr, 3));
     const detail = grain(256, [214, 214, 214], 34, 3, 70);
     detail.repeat.set(1, 1);
@@ -254,16 +197,15 @@ export class World {
         if (an.y < .6) wuv = an.x > an.z ? position.zy * vec2(.16,.1) : position.xy * vec2(.16,.1);
         vMapUv = wuv; vBumpMapUv = wuv;`);
     };
+    this.landMat = mat;
     const mesh = new THREE.Mesh(geo, mat);
     mesh.receiveShadow = true;
     mesh.castShadow = true;
     this.group.add(mesh);
 
     const at = (x: number, z: number) => {
-      const fi = clamp((x - X(0)) / cell, 0, nx - 1.001), fj = clamp((z - Z(0)) / cell, 0, nz - 1.001);
-      const i = Math.floor(fi), j = Math.floor(fj), u = fi - i, v = fj - j, q = j * (nx + 1) + i;
-      const mix = (A: Float32Array) => lerp(lerp(A[q], A[q + 1], u), lerp(A[q + nx + 1], A[q + nx + 2], u), v);
-      return { h: mix(H), d: Math.min(D[q], D[q + 1], D[q + nx + 1], D[q + nx + 2]), up: nrm.getY(q) };
+      const i = Math.round((x - L.x0) / cell), j = Math.round((z - L.z0) / cell);
+      return { h: L.plant(x, z), d: L.dist(x, z), up: i < 0 || j < 0 || i > nx || j > nz ? 0 : nrm.getY(j * (nx + 1) + i) };
     };
     return at;
   }
@@ -315,9 +257,17 @@ export class World {
     };
     const solid = (i: number) => t.s[i].gap < 0;
 
+    const paved = (i: number) => solid(i) && !(t.s[i].dirt && t.s[(i + 1) % t.n].dirt && t.s[(i - 1 + t.n) % t.n].dirt);
+    const W = H + KERB;
+    if (t.def.gravel) {
+      // Gravel stretches: full width with worn wheel tracks and a loose, paler crown.
+      const g = grain(256, [196, 180, 156], 46, 21, 60), m = new THREE.MeshStandardMaterial({ map: g, bumpMap: g, bumpScale: 5, vertexColors: true, roughness: rain ? 0.7 : 1 });
+      const crown = col("#b79c74"), rut = col("#8a7150"), side = col("#a08a5e");
+      add(sweep((i) => (solid(i) && t.s[i].dirt ? [[W + 0.3, -0.02, side], [H * 0.86, 0.012, crown], [H * 0.56, 0.008, rut], [H * 0.3, 0.012, rut], [0, 0.016, crown], [-H * 0.3, 0.012, rut], [-H * 0.56, 0.008, rut], [-H * 0.86, 0.012, crown], [-W - 0.3, -0.02, side]] : null), (i, _, d) => [d / 5, (i * t.ds) / 5]), m);
+    }
     const tex = roadTexture(winter, t.def.seed);
     const asphalt = new THREE.MeshStandardMaterial({ map: tex, roughness: rain ? 0.32 : winter ? 0.8 : 0.9, metalness: 0, envMapIntensity: rain ? 1.1 : 0.45 });
-    add(sweep((i) => (solid(i) ? [[H + 0.02, 0], [H / 2, 0], [0, 0], [-H / 2, 0], [-H - 0.02, 0]] : null), (i, _, d) => [d / (2 * H) + 0.5, (i * t.ds) / 13]), asphalt);
+    add(sweep((i) => (paved(i) ? [[H + 0.02, 0], [H / 2, 0], [0, 0], [-H / 2, 0], [-H - 0.02, 0]] : null), (i, _, d) => [d / (2 * H) + 0.5, (i * t.ds) / 13]), asphalt);
 
     // Kerbs: red and white blocks of about 2.6 m, an even number round the lap so they meet.
     const red = col("#d3202a"), white = col("#eceae4"), blocks = Math.round(t.length / 2.6 / 2) * 2;
@@ -325,13 +275,13 @@ export class World {
     const kerbMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: rain ? 0.35 : 0.62 });
     for (const sg of [1, -1]) {
       const sec = (i: number): P[] | null => {
-        if (!solid(i) || (t.s[(i + t.n - 1) % t.n].stream >= 0 && t.s[(i + 1) % t.n].stream >= 0)) return null;
+        if (!paved(i) || t.s[i].dirt || (t.s[(i + t.n - 1) % t.n].stream >= 0 && t.s[(i + 1) % t.n].stream >= 0)) return null;
         const q: P[] = [[sg * H, 0.005, kc(i)], [sg * (H + KERB * 0.28), 0.05, kc(i)], [sg * (H + KERB * 0.72), 0.055, kc(i)], [sg * (H + KERB), 0.012, kc(i)]];
         return sg > 0 ? q.reverse() : q;
       };
       add(hardStripes(sweep(sec, () => [0, 0]), 4), kerbMat);
       // A thin pale line between asphalt and kerb.
-      add(sweep((i) => (solid(i) && t.s[i].stream < 0 ? (sg > 0 ? [[H, 0.012], [H - 0.16, 0.012]] : [[-H + 0.16, 0.012], [-H, 0.012]]) : null), () => [0, 0]),
+      add(sweep((i) => (solid(i) && !t.s[i].dirt && t.s[i].stream < 0 ? (sg > 0 ? [[H, 0.012], [H - 0.16, 0.012]] : [[-H + 0.16, 0.012], [-H, 0.012]]) : null), () => [0, 0]),
         new THREE.MeshStandardMaterial({ color: "#d8d6d0", roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -1 }));
     }
 
@@ -348,6 +298,24 @@ export class World {
       add(g, new THREE.MeshStandardMaterial({ map: kind === "grass" ? grassy : gravelly, color: kind === "grass" ? (winter ? "#ffffff" : this.theme.grass[1]) : "#d8c6a2", roughness: 1 }));
     }
 
+    // Open edges: a verge that runs out into the land, and the road's own footing under it.
+    for (const sg of [1, -1]) {
+      const lim = (i: number) => W + (sg > 0 ? t.s[i].runL : t.s[i].runR);
+      const g = sweep((i) => {
+        const s = t.s[i];
+        if (!solid(i) || (sg > 0 ? s.edgeL : s.edgeR) === "wall" || t.streams.some((q) => Math.abs(t.delta(q.mid, i * t.ds)) < q.width / 2 + 0.5)) return null;
+        const a = lim(i), q: P[] = [0, 1, 2, 3.2, SHOULDER].map((e) => {
+          const d = sg * (a + e - (e ? 0 : 0.06)), y = s.y + s.bank * sg * a + shoulder(e);
+          return [d, y - s.y - s.bank * d + (e ? 0 : -0.004), this.shade(s.x + s.tz * d, s.z - s.tx * d, y, 1).clone()] as P;
+        });
+        return sg > 0 ? q.reverse() : q;
+      }, () => [0, 0]);
+      if (g.index?.count) add(g, this.landMat!);
+      const dark = col(winter ? "#8f9aa3" : "#4b4438");
+      const f = sweep((i) => (solid(i) ? (sg > 0 ? [[lim(i) + 0.1, -1.7, dark], [lim(i), -0.01, dark]] : [[-lim(i), -0.01, dark], [-lim(i) - 0.1, -1.7, dark]]) : null), () => [0, 0]);
+      add(f, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, side: THREE.DoubleSide }));
+    }
+
     // Concrete walls with a pale cap, deep footings near ravines, open rails over brooks.
     const cap = col(winter ? "#f3f7fa" : "#b9b8b3"), face = col("#5a5a60"), foot = col("#3e3e44");
     const near = (i: number) => Math.min(99, ...t.jumps.map((j) => Math.min(Math.abs(t.delta(j.a, i * t.ds)), Math.abs(t.delta(j.b, i * t.ds)))));
@@ -356,7 +324,7 @@ export class World {
     for (const sg of [1, -1]) {
       const sec = (i: number): P[] | null => {
         const s = t.s[i];
-        if (!solid(i)) return null;
+        if (!solid(i) || (sg > 0 ? s.edgeL : s.edgeR) !== "wall") return null;
         const a = H + KERB + (sg > 0 ? s.runL : s.runR), b = a + WALL_T, deep = near(i) < 34 ? 13 : 3.4;
         const lo = s.stream >= 0 ? 0.42 : -0.2;
         const q: P[] = [[sg * a, lo, face], [sg * a, wallH, face], [sg * a, wallH, cap], [sg * b, wallH, cap], [sg * b, wallH, foot], [sg * b, s.stream >= 0 ? 0.42 : -deep, foot]];
@@ -364,6 +332,17 @@ export class World {
       };
       add(sweep(sec, (i, k) => [k * 0.4, i / 4], true, false), wallMat, true).geometry = flatWalls(sweep(sec, (i, k) => [k * 0.4, i / 4]));
     }
+
+    // Closed ends where a wall stops.
+    const ends: THREE.BufferGeometry[] = [];
+    for (const sg of [1, -1]) for (let i = 0; i < t.n; i++) {
+      const on = (q: number) => (sg > 0 ? t.s[(q + t.n) % t.n].edgeL : t.s[(q + t.n) % t.n].edgeR) === "wall" && solid((q + t.n) % t.n);
+      if (!on(i) || (on(i - 1) && on(i + 1))) continue;
+      const s = t.s[i], g = new THREE.BoxGeometry(WALL_T, wallH + 1, 0.12), d = sg * (W + (sg > 0 ? s.runL : s.runR) + WALL_T / 2);
+      g.rotateY(Math.atan2(s.tx, s.tz)); g.translate(s.x + s.tz * d, s.y + s.bank * d + (wallH - 1) / 2, s.z - s.tx * d);
+      ends.push(g);
+    }
+    if (ends.length) add(mergeGeometries(ends), new THREE.MeshStandardMaterial({ color: "#6d6d72", roughness: 0.85 }), true);
 
     // Where the road breaks off: a concrete face down into the ravine, with hazard stripes.
     const edgeMat = new THREE.MeshStandardMaterial({ color: "#4a4a50", roughness: 0.9, map: grain(128, [220, 220, 220], 30, 9, 40), side: THREE.DoubleSide });
@@ -487,7 +466,7 @@ export class World {
       m.customProgramCacheKey = () => `wind${amp}`;
       return m;
     };
-    const scatter = (geo: THREE.BufferGeometry, mat: THREE.Material, want: number, tries: number, ok: (x: number, z: number, p: { h: number; d: number; up: number }) => number, tint: string[], cast: boolean, tilt = 0) => {
+    const scatter = (geo: THREE.BufferGeometry, mat: THREE.Material, want: number, tries: number, ok: (x: number, z: number, p: { h: number; d: number; up: number }) => number, tint: string[], cast: boolean, tilt = 0, body = 0) => {
       const M4: THREE.Matrix4[] = [], C: THREE.Color[] = [];
       const q = new THREE.Quaternion(), e = new THREE.Euler(), v = new THREE.Vector3(), sc = new THREE.Vector3();
       const cs = tint.map(col);
@@ -498,6 +477,7 @@ export class World {
         if (s <= 0) continue;
         q.setFromEuler(e.set((r() - 0.5) * tilt, r() * 6.283, (r() - 0.5) * tilt));
         M4.push(new THREE.Matrix4().compose(v.set(x, p.h - 0.06 * s, z), q, sc.set(s, s * (0.85 + r() * 0.35), s)));
+        if (body && body * s > 0.28) this.solids.push({ x, z, r: body * s });
         C.push(cs[Math.floor(r() * cs.length)].clone().multiplyScalar(0.82 + r() * 0.36));
       }
       const m = new THREE.InstancedMesh(geo, mat, Math.max(1, M4.length));
@@ -528,14 +508,14 @@ export class World {
       return true;
     };
     const wood = (x: number, z: number, p: { h: number; d: number; up: number }, lim: number) =>
-      p.h > 2.5 && p.up > 0.8 && p.d > 3.6 && brookFree(x, z) && fbm(x / 22 + 11, z / 22) > lim && spaced(x, z, 3.4) ? 0.75 + r() * 0.75 : 0;
+      p.h > 2.5 && p.up > 0.8 && p.d > 5.5 && brookFree(x, z) && fbm(x / 22 + 11, z / 22) > lim && spaced(x, z, 3.4) ? 0.75 + r() * 0.75 : 0;
     const bark = () => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, side: THREE.DoubleSide });
-    for (let k = 0; k < 2; k++) scatter(spruceGeo(rng(91 + k), w), wind(bark(), 0.0011), hi ? 120 : 70, 9000, (x, z, p) => wood(x, z, p, 0.44), ["#ffffff", "#e2f0d8", "#cfe6d8"], true, 0.07);
-    if (th.leafy) scatter(leafyGeo(rng(17)), wind(bark(), 0.0016), hi ? 120 : 60, 9000, (x, z, p) => wood(x, z, p, 0.42) * 0.9, th.leafy, true, 0.08);
+    for (let k = 0; k < 2; k++) scatter(spruceGeo(rng(91 + k), w), wind(bark(), 0.0011), hi ? 120 : 70, 9000, (x, z, p) => wood(x, z, p, 0.44), ["#ffffff", "#e2f0d8", "#cfe6d8"], true, 0.07, 0.42);
+    if (th.leafy) scatter(leafyGeo(rng(17)), wind(bark(), 0.0016), hi ? 120 : 60, 9000, (x, z, p) => wood(x, z, p, 0.42) * 0.9, th.leafy, true, 0.08, 0.42);
 
     // Boulders, plus dark blocks by each jump like marshals' markers.
     const rockMat = new THREE.MeshStandardMaterial({ roughness: 0.95, flatShading: true });
-    scatter(rockGeo(rng(5)), rockMat, hi ? 170 : 90, 9000, (x, z, p) => (p.h > -2 && p.d > 2.2 && brookFree(x, z) && noise2(x / 11, z / 11 + 60) > 0.55 ? 0.35 + r() ** 3 * 2.1 : 0), th.rock, true, 0.8);
+    scatter(rockGeo(rng(5)), rockMat, hi ? 170 : 90, 9000, (x, z, p) => (p.h > -2 && p.d > 5 && brookFree(x, z) && noise2(x / 11, z / 11 + 60) > 0.55 ? 0.35 + r() ** 3 * 2.1 : 0), th.rock, true, 0.8, 0.8);
     const blocks: THREE.BufferGeometry[] = [], br = rng(8);
     for (const j of t.jumps) for (const m of [j.a - 1.4, j.b + 1.4]) for (const sg of [1, -1]) for (let k = 0; k < 3; k++) {
       const s = t.s[t.index(m)], p = t.point(m + (br() - 0.5) * 3.5, sg * (t.half + KERB + (sg > 0 ? s.runL : s.runR) + 1.6 + br() * 1.7));
@@ -543,6 +523,7 @@ export class World {
       const z = 0.8 + br() * 0.55;
       // Where the lap crosses itself, no block may hang over the road below.
       if (t.s.some((q, i) => Math.abs(t.delta(m, i * t.ds)) > 40 && Math.hypot(q.x - p.x, q.z - p.z) < t.half + KERB + 4)) continue;
+      this.solids.push({ x: p.x, z: p.z, r: z * 0.85 });
       g.scale(z, z * 0.9, z); g.rotateY(br() * 6); g.translate(p.x, p.y + 0.1, p.z);
       blocks.push(g);
     }
@@ -593,7 +574,7 @@ export class World {
     };
     box(0.4, 9, 0.4, -W, 2, 0); box(0.4, 9, 0.4, W, 2, 0);
     box(W * 2 + 0.4, 1.25, 0.35, 0, 6.3, 0);
-    const sign = new THREE.MeshStandardMaterial({ map: banner(`${t.def.name.toUpperCase()}   ·   NITROBLITZ`), roughness: 0.6, emissive: "#ffffff", emissiveIntensity: 0.25 });
+    const sign = new THREE.MeshStandardMaterial({ map: banner(`${t.def.name.toUpperCase()}`), roughness: 0.6, emissive: "#ffffff", emissiveIntensity: 0.25 });
     sign.emissiveMap = sign.map;
     for (const f of [1, -1]) {
       const s = new THREE.Mesh(new THREE.PlaneGeometry(W * 1.7, 1.06), sign);
@@ -614,7 +595,6 @@ export class World {
 }
 
 const WHITE = new THREE.Color(1, 1, 1);
-const meander = (v: number) => Math.sin(v * 0.07) * 5 * smooth(10, 26, Math.abs(v));
 
 /** Kerb blocks need crisp colour changes: give every segment its own vertices and one colour. */
 function hardStripes(g: THREE.BufferGeometry, ring: number) {

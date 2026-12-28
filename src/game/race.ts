@@ -32,7 +32,7 @@ export interface Entry {
 }
 
 export const DT = 1 / 120;
-const NAMES = ["Alma", "Nils", "Saga", "Otto", "Freja", "Hugo", "Tyra", "Sixten", "Ebba"];
+const NAMES = ["Gianni", "Heidi", "Marcella", "Dieter", "Sabrina", "Klaus", "Ricky", "Ute", "Fabio", "Linda"];
 
 export class Race {
   readonly track: Track;

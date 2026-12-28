@@ -37,6 +37,27 @@ describe.each(TRACKS)("track $id", (def) => {
   });
 });
 
+describe("handling and the edges of the road", () => {
+  it.each(SPECS)("$name follows a tight corner on full lock and full throttle", (spec) => {
+    const c = new Car(spec, new Track({ ...TRACKS[0], jumps: [], half: 60, points: [[-300, 0, 8], [0, 300, 8], [300, 0, 8], [0, -300, 8]] }), "dry");
+    c.place(100, 0, 14);
+    for (let i = 0; i < 150; i++) c.step(DT, { ...go, steer: 1 });
+    expect(c.speed / Math.abs(c.wy)).toBeLessThan(24);
+  });
+  it("knocks tyre stacks over, and puts a car back after five seconds off the road", () => {
+    const t = new Track(TRACKS[0]), k = t.stacks[Math.floor(t.stacks.length / 2)], c = new Car(SPECS[1], t, "dry");
+    c.place(k.idx * t.ds - 5, 0, 12);
+    const a = Math.atan2(k.x - c.x, k.z - c.z);
+    c.yaw = a; c.vx = Math.sin(a) * 12; c.vz = Math.cos(a) * 12;
+    let off = 0;
+    for (let i = 0; i < 120 * 12 && !c.resets; i++) { c.step(DT, i < 100 ? go : { ...go, throttle: 0, brake: c.vf > 1 ? 1 : 0 }); off = Math.max(off, c.offTime); }
+    expect(k.up).toBe(false);
+    expect(c.resets).toBe(1);
+    expect(off).toBeGreaterThan(4.9);
+    expect(Math.abs(c.d)).toBeLessThan(t.half);
+  });
+});
+
 it("tyres get wet in a brook and dry again on the road", () => {
   const t = new Track(TRACKS[1]), c = new Car(SPECS[1], t, "dry"), st = t.streams[0];
   c.place(st.a - 8, 0, 14);

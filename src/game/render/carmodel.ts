@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { clamp, lerp, smooth } from "../math";
-import { LIVERIES, type Livery } from "../liveries";
+import { LIVERIES, NASSAU_LOGO, type Livery } from "../liveries";
 import { CAR } from "../physics";
 import { canvas, finish } from "./textures";
 
@@ -110,7 +110,7 @@ function cabinGeometry(sh: Shape) {
       const pillar = k === 0 || k === 7 ? Math.abs(zm - (sh.roofF + 0.02) + 0.55) < 0.045 || zm < sh.roofR - 0.18 || zm > sh.cowl - 0.02 : (k === 1 || k === 6);
       const paint = top ? roof || pillar : pillar;
       const q = parts[paint ? 0 : 1], u = uvs[paint ? 0 : 1];
-      const P = [[A[k], za], [B[k], zb], [A[k + 1], za], [A[k + 1], za], [B[k], zb], [B[k + 1], zb]] as [[number, number], number][];
+      const P = [[A[k], za], [A[k + 1], za], [B[k], zb], [A[k + 1], za], [B[k + 1], zb], [B[k], zb]] as [[number, number], number][];
       for (const [[x, y], z] of P) { q.push(x, y, z); u.push((z + L) / (2 * L), 0.5 - x * 0.2); }
     }
   }
@@ -166,17 +166,26 @@ function liveryTexture(l: Livery, sh: Shape) {
     g.fillStyle = "#111"; g.font = font(px, 900); g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(String(l.no), 0, px * 0.06);
   };
   const light = lum(l.base) > 0.5;
+  /** The Nassau logotype, `wide` pixels across, centred, with an outline so it reads on any paint. */
+  const logo = (wide: number) => {
+    const p = new Path2D(NASSAU_LOGO), k = wide / 151;
+    g.save(); g.scale(k, k); g.translate(-75.5, -15.5); g.lineJoin = "round";
+    g.lineWidth = 7; g.strokeStyle = light ? "#ffffff" : "#0c0c0e"; g.stroke(p);
+    g.fillStyle = light ? "#101214" : "#ffffff"; g.fill(p); g.restore();
+  };
   for (const left of [true, false]) {
     const put = (z: number, v: number, f: () => void) => {
       g.save(); g.translate(X(z), left ? Y(v) : Y(1 - v)); left ? g.scale(-1, 1) : g.scale(1, -1); f(); g.restore();
     };
     put(0.46, 0.165, () => plate(104));
-    put(-0.42, 0.2, () => { g.font = font(56); g.textAlign = "center"; g.textBaseline = "middle"; g.lineWidth = 9; g.strokeStyle = light ? "#ffffff" : "#0c0c0e"; g.fillStyle = light ? "#111" : "#fff"; g.lineJoin = "round"; g.strokeText(l.word, 0, 0, 208); g.fillText(l.word, 0, 0, 208); });
+    put(-0.42, 0.2, () => logo(212));
   }
   // Roof and hood numbers read upright from behind the car.
   const top = (z: number, f: () => void) => { g.save(); g.transform(0, -1, -1, 0, X(z), mid); g.scale(-1, 1); g.scale(-1, 1); f(); g.restore(); };
-  top((sh.roofF + sh.roofR) / 2, () => plate(118));
-  top(1.5, () => { g.font = font(50); g.textAlign = "center"; g.textBaseline = "middle"; g.lineWidth = 10; g.strokeStyle = light ? "#fff" : "#0c0c0e"; g.fillStyle = light ? "#111" : "#fff"; g.lineJoin = "round"; g.strokeText(l.word, 0, 0, 260); g.fillText(l.word, 0, 0, 260); });
+  top((sh.roofF + sh.roofR) / 2, () => { plate(118); });
+  top(1.82, () => logo(236));
+  // The product name goes under the wing.
+  top(-2.02, () => { g.font = font(40); g.textAlign = "center"; g.textBaseline = "middle"; g.lineWidth = 8; g.strokeStyle = light ? "#fff" : "#0c0c0e"; g.fillStyle = light ? "#111" : "#fff"; g.lineJoin = "round"; if (l.word !== "NASSAU") { g.strokeText(l.word, 0, 0, 250); g.fillText(l.word, 0, 0, 250); } });
   // Panel lines: doors, bonnet, boot.
   g.strokeStyle = "rgba(0,0,0,.55)"; g.lineWidth = 3;
   sides(() => { g.beginPath(); g.moveTo(X(0.82), S - 40); g.lineTo(X(0.88), Y(0.32)); g.moveTo(X(-0.42), S - 40); g.lineTo(X(-0.36), Y(0.32)); g.stroke(); });

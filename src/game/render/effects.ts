@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { clamp, lerp, rng } from "../math";
 import type { Car } from "../physics";
 import type { Race } from "../race";
-import type { ThemeId } from "../track";
+import type { Ground, ThemeId, Track } from "../track";
 import type { Weather } from "../surface";
 import { RAYS } from "../ai";
 import { puff } from "./textures";
@@ -133,13 +133,13 @@ export class CarEffects {
         const wetTrack = w.wet > 0.12 ? w.wet * 0.42 : 0;
         this.skids.mark(w, x, y, z, dx, dz, Math.max(slide * 0.62 * (1 - w.wet * 0.7), wetTrack), [0.02, 0.02, 0.025]);
         if (this.weather === "rain" && v > 7 && chance(v * 1.3 * rear)) this.spray(x, y, z, car, 0.35);
-      } else if (s === "grass" || s === "gravel") {
-        const dusty = s === "gravel";
+      } else if (s === "grass" || s === "gravel" || s === "dirt") {
+        const dusty = s !== "grass";
         if (v > 3 && chance((dusty ? 34 : 16) * rear * (0.4 + slide)))
-          fx.emit(x, y + 0.1, z, car.vx * 0.25 + j() * 2, 0.7 + r(), car.vz * 0.25 + j() * 2, dusty ? [0.66, 0.57, 0.43] : [0.42, 0.42, 0.26], 0.34, 0.6, 2.2, 0.9 + r() * 0.8);
+          fx.emit(x, y + 0.1, z, car.vx * 0.25 + j() * 2, 0.7 + r(), car.vz * 0.25 + j() * 2, dusty ? [0.66, 0.57, 0.43] : [0.42, 0.42, 0.26], s === "dirt" ? 0.42 : 0.34, 0.6, s === "dirt" ? 3.4 : 2.2, 0.9 + r() * (s === "dirt" ? 1.5 : 0.8));
         if (v > 5 && chance(18 * rear)) fx.emit(x, y + 0.1, z, car.vx * 0.5 + j() * 3, 2 + r() * 2.5, car.vz * 0.5 + j() * 3, dusty ? [0.5, 0.42, 0.32] : [0.24, 0.3, 0.1], 0.95, 0.13, 0, 0.8, 11);
         this.skids.mark(w, x, y, z, dx, dz, 0.34, dusty ? [0.3, 0.24, 0.17] : [0.17, 0.14, 0.07]);
-      } else if (s === "snow") {
+      } else if (s === "snow" || s === "powder") {
         if (v > 3 && chance((8 + 50 * slide) * rear)) fx.emit(x, y + 0.1, z, car.vx * 0.3 + j() * 2, 0.8 + r() * 1.2, car.vz * 0.3 + j() * 2, [0.94, 0.97, 1], 0.3, 0.5, 2.1, 0.8 + r() * 0.7);
         this.skids.mark(w, x, y, z, dx, dz, 0.14 + slide * 0.3, [0.34, 0.42, 0.5]);
       } else if (s === "water") {
@@ -238,4 +238,80 @@ export class AiView {
     for (const a of [P, C, RP, RC]) a.needsUpdate = true;
   }
   dispose() { this.group.removeFromParent(); for (const m of [this.rib, this.rays]) { m.geometry.dispose(); (m.material as THREE.Material).dispose(); } }
+}
+
+const TYRE = { r: 0.33, w: 0.24, high: 3 };
+/** The tyre stacks: still until a car hits one, then every tyre flies, bounces, rolls and settles. */
+export class Tyres {
+  readonly mesh: THREE.InstancedMesh;
+  private readonly fly: { i: number; p: THREE.Vector3; v: THREE.Vector3; q: THREE.Quaternion; w: THREE.Vector3; idx: number; t: number }[] = [];
+  private readonly r = rng(31);
+  private readonly m = new THREE.Matrix4();
+  private readonly one = new THREE.Vector3(1, 1, 1);
+  private readonly g: Ground = { s: 0, d: 0, h: 0, gx: 0, gz: 0, surface: "asphalt", gap: -1, wall: 8, idx: 0 };
+  constructor(scene: THREE.Scene, readonly track: Track) {
+    const { r, w } = TYRE;
+    const pts = [[r * 0.52, -w * 0.4], [r * 0.7, -w * 0.5], [r * 0.93, -w * 0.46], [r, -w * 0.28], [r, w * 0.28], [r * 0.93, w * 0.46], [r * 0.7, w * 0.5], [r * 0.52, w * 0.4], [r * 0.52, -w * 0.4]].map(([a, b]) => new THREE.Vector2(a, b));
+    this.mesh = new THREE.InstancedMesh(new THREE.LatheGeometry(pts, 11), new THREE.MeshStandardMaterial({ roughness: 0.9 }), Math.max(1, track.stacks.length * TYRE.high));
+    this.mesh.count = track.stacks.length * TYRE.high;
+    const q = new THREE.Quaternion(), c = new THREE.Color();
+    track.stacks.forEach((s, k) => {
+      for (let j = 0; j < TYRE.high; j++) {
+        const i = k * TYRE.high + j;
+        this.m.compose(new THREE.Vector3(s.x + (this.r() - 0.5) * 0.07, s.y + w * (j + 0.5), s.z + (this.r() - 0.5) * 0.07), q, this.one);
+        this.mesh.setMatrixAt(i, this.m);
+        this.mesh.setColorAt(i, c.set(j === 2 ? (Math.floor(k / 2) % 2 ? "#c9242b" : "#e4e1d8") : "#26262a"));
+      }
+    });
+    this.mesh.castShadow = this.mesh.receiveShadow = true;
+    this.mesh.frustumCulled = false;
+    scene.add(this.mesh);
+  }
+  knock(k: number, car: Car) {
+    const s = this.track.stacks[k], r = this.r, sp = Math.hypot(car.vx, car.vz);
+    for (let j = 0; j < TYRE.high; j++) {
+      const push = 0.55 + r() * 0.6, out = 1.2 + sp * 0.13, a = Math.atan2(s.x - car.x, s.z - car.z) + (r() - 0.5) * 1.2;
+      this.fly.push({
+        i: k * TYRE.high + j, idx: s.idx, t: 0, p: new THREE.Vector3(s.x, s.y + TYRE.w * (j + 0.5), s.z), q: new THREE.Quaternion(),
+        v: new THREE.Vector3(car.vx * push + Math.sin(a) * out, 1.5 + r() * 2 + sp * (0.05 + 0.09 * r()) + j * 0.7, car.vz * push + Math.cos(a) * out),
+        w: new THREE.Vector3((r() - 0.5) * 14, (r() - 0.5) * 8, (r() - 0.5) * 14),
+      });
+    }
+  }
+  update(dt: number) {
+    if (!this.fly.length) return;
+    const up = new THREE.Vector3(0, 1, 0), axis = new THREE.Vector3(), dq = new THREE.Quaternion();
+    for (const f of this.fly) {
+      f.t += dt;
+      f.v.y -= 11.5 * dt;
+      f.p.addScaledVector(f.v, dt);
+      const g = this.track.ground(f.p.x, f.p.z, f.idx, this.g, 14);
+      f.idx = g.idx;
+      const ang = f.w.length() * dt;
+      if (ang > 1e-5) f.q.premultiply(dq.setFromAxisAngle(axis.copy(f.w).normalize(), ang));
+      axis.copy(up).applyQuaternion(f.q);
+      // How high its centre sits depends on whether it lies flat or stands on its tread.
+      const tilt = Math.sqrt(Math.max(0, 1 - axis.y * axis.y)), rest = TYRE.w * 0.5 * Math.abs(axis.y) + TYRE.r * tilt, floor = (g.gap >= 0 ? -40 : g.h) + rest;
+      if (f.p.y < floor) {
+        f.p.y = floor;
+        if (f.v.y < 0) f.v.y *= f.v.y < -1.2 ? -0.48 : 0;
+        const k = Math.exp(-dt * (g.surface === "asphalt" ? 1.3 : 2.6));
+        f.v.x = f.v.x * k - g.gx * 6 * dt; f.v.z = f.v.z * k - g.gz * 6 * dt;
+        f.w.multiplyScalar(Math.exp(-dt * 3));
+        // Topples onto its side as it runs out of speed.
+        const flat = Math.sign(axis.y) || 1;
+        axis.multiplyScalar(flat).cross(up);
+        const speed = Math.hypot(f.v.x, f.v.z);
+        f.w.addScaledVector(axis, dt * (speed > 3 ? 4 : 26));
+      }
+      this.m.compose(f.p, f.q, this.one);
+      this.mesh.setMatrixAt(f.i, this.m);
+    }
+    this.mesh.instanceMatrix.needsUpdate = true;
+    for (let i = this.fly.length - 1; i >= 0; i--) {
+      const f = this.fly[i];
+      if (f.t > 9 || f.p.y < -6 || (f.t > 2 && f.v.length() < 0.1 && f.w.length() < 0.15)) this.fly.splice(i, 1);
+    }
+  }
+  dispose() { this.mesh.removeFromParent(); this.mesh.geometry.dispose(); (this.mesh.material as THREE.Material).dispose(); this.mesh.dispose(); }
 }

@@ -6,14 +6,14 @@ import { RIDE, type Car, type Controls } from "./physics";
 import { DT, Race, type RaceSetup } from "./race";
 import { CAMERAS, ViewCamera, type CameraId } from "./render/cameras";
 import { CarModel } from "./render/carmodel";
-import { AiView, CarEffects, Particles, Rain, Skids } from "./render/effects";
+import { AiView, CarEffects, Particles, Rain, Skids, Tyres } from "./render/effects";
 import { World, type Quality } from "./render/world";
 import { SPECS } from "./physics";
 
 export type Layout = "side" | "stack" | "shared";
 export interface HudPlayer {
   place: number; of: number; lap: number; laps: number; time: number; best: number; last: number;
-  kmh: number; gear: number; rpm: number; wet: number; surface: string; wrong: boolean; fallen: boolean; finish: number;
+  kmh: number; gear: number; rpm: number; wet: number; surface: string; wrong: boolean; fallen: boolean; finish: number; off: number; cut: boolean;
   drift: number; camera: CameraId;
 }
 export interface Hud {
@@ -38,6 +38,7 @@ export class Engine {
   private skids: Skids | null = null;
   private ce: CarEffects | null = null;
   private rain: Rain | null = null;
+  private tyres: Tyres | null = null;
   private ai: AiView | null = null;
   private views: ViewCamera[] = [];
   cameras: CameraId[] = ["chase", "chase"];
@@ -92,6 +93,7 @@ export class Engine {
     this.skids = new Skids(this.scene);
     this.ce = new CarEffects(this.fx, this.skids, setup.track.theme, setup.weather, this.quality === "high" ? 1 : 0.5);
     if (setup.weather === "rain") this.rain = new Rain(this.scene, setup.track.theme === "winter");
+    this.tyres = new Tyres(this.scene, race.track);
     this.ai = new AiView(this.scene, race);
     this.models = race.entries.map((e) => {
       const m = new CarModel(SPECS.indexOf(e.car.spec), e.livery);
@@ -110,8 +112,8 @@ export class Engine {
   private unload() {
     this.models.forEach((m) => m.dispose());
     this.models = [];
-    for (const o of [this.fx, this.skids, this.rain, this.ai, this.world]) o?.dispose();
-    this.fx = this.skids = this.rain = this.ai = this.world = null;
+    for (const o of [this.fx, this.skids, this.rain, this.ai, this.tyres, this.world]) o?.dispose();
+    this.fx = this.skids = this.rain = this.ai = this.tyres = this.world = null;
     this.race = null;
   }
 
@@ -199,6 +201,8 @@ export class Engine {
       race.step(this.ctl);
     }
     race.cars.forEach((c) => this.ce!.update(c, dt));
+    for (const c of race.cars) { for (const k of c.smashed) { this.tyres!.knock(k, c); if (!this.attract) this.sound.thump(race.entries.find((e) => e.car === c)!.human >= 0 ? 0.6 : 0.12); } c.smashed.length = 0; }
+    this.tyres!.update(dt);
     this.fx!.update(dt);
     if (!this.attract) {
       const n = Math.floor(race.time);
@@ -291,7 +295,7 @@ export class Engine {
         place: e.place, of: race.entries.length, lap: Math.min(race.setup.laps, Math.max(1, e.lap + 1)), laps: race.setup.laps,
         time: e.finish || Math.max(0, race.time), best: e.best, last: e.last, kmh: Math.abs(e.car.vf) * 3.6, gear: e.car.vf < -0.6 ? -1 : e.car.gear, rpm: e.car.rpm,
         wet: Math.max(...e.car.wheels.map((q) => q.wet)), surface: e.car.wheels.reduce((s, q) => (q.surface !== "asphalt" ? q.surface : s), "asphalt" as string),
-        wrong: e.wrong > 0.8, fallen: e.car.fallen > 0, finish: e.finish, drift: e.car.drift, camera: this.cameras[this.layout === "shared" ? 0 : e.human],
+        wrong: e.wrong > 0.8, fallen: e.car.fallen > 0, finish: e.finish, off: e.car.offTime, cut: e.car.cut > 0, drift: e.car.drift, camera: this.cameras[this.layout === "shared" ? 0 : e.human],
       })),
       dots: race.entries.map((e) => ({ x: e.car.x, z: e.car.z, livery: e.livery, human: e.human })),
       board: order.map((e) => ({

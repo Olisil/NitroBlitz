@@ -1,6 +1,6 @@
 export type Lang = "sv" | "en";
 const T = {
-  tagline: ["Racing över raviner", "Racing over ravines"],
+  offroad: ["Tillbaka till banan om", "Back on track in"], cut: ["Genväg! Tillbaka till banan", "Short cut! Back on track"], gravel: ["grus", "gravel"],
   intro: ["Hoppa ravinen, sladda genom bäcken och håll AI-förarna bakom dig.", "Jump the ravine, slide through the brook and keep the AI drivers behind you."],
   players: ["Spelare", "Players"], one: ["1 spelare", "1 player"], two: ["2 spelare", "2 players"],
   player: ["Spelare", "Player"], car: ["Bil", "Car"], paint: ["Lack", "Paint"], you: ["Du", "You"],
@@ -11,8 +11,8 @@ const T = {
   start: ["Starta loppet", "Start race"], keys: ["Kontroller", "Controls"],
   chase: ["Följ bilen", "Follow"], far: ["Följ på håll", "Follow, further back"], hood: ["Motorhuv", "Bonnet"], south: ["Fast vinkel 1", "Fixed angle 1"], west: ["Fast vinkel 2", "Fixed angle 2"], north: ["Fast vinkel 3", "Fixed angle 3"], east: ["Fast vinkel 4", "Fixed angle 4"], top: ["Rakt ovanifrån", "Straight down"], map: ["Hela banan", "Whole track"], tv: ["TV-kameror", "TV cameras"],
   RWD: ["Bakhjulsdrift", "Rear-wheel drive"], AWD: ["Fyrhjulsdrift", "Four-wheel drive"], FWD: ["Framhjulsdrift", "Front-wheel drive"],
-  falk: ["Balanserad, sladdar villigt på gasen.", "Balanced, slides willingly on the throttle."], orkan: ["Bäst fäste ut ur kurvor och på blött.", "Best grip out of corners and in the wet."],
-  varg: ["Starkast motor, lättast att få ställ på.", "Strongest engine, easiest to get sideways."], sork: ["Lätt och snäll. Använd handbromsen för att sladda.", "Light and friendly. Use the handbrake to slide."],
+  vento: ["Balanserad, sladdar villigt på gasen.", "Balanced, slides willingly on the throttle."], donner: ["Bäst fäste ut ur kurvor och på blött.", "Best grip out of corners and in the wet."],
+  notturno: ["Starkast motor, lättast att få ställ på.", "Strongest engine, easiest to get sideways."], piccolo: ["Lätt och snäll. Använd handbromsen för att sladda.", "Light and friendly. Use the handbrake to slide."],
   jumps: ["hopp", "jumps"], jump: ["hopp", "jump"], streams: ["bäckar", "brooks"], stream: ["bäck", "brook"], ice: ["is", "ice"], snow: ["snö", "snow"], oil: ["olja", "oil"], puddles: ["pölar", "puddles"], record: ["Bästa varv", "Best lap"],
   steer: ["Styr", "Steer"], gas: ["Gas", "Throttle"], brake: ["Broms och back", "Brake and reverse"], hand: ["Handbroms", "Handbrake"], reset: ["Tillbaka till banan", "Back to the track"], aiview: ["Visa hur AI:n ser", "Show what the AI sees"], sound: ["Ljud", "Sound"], pause: ["Paus", "Pause"],
   or: ["eller", "or"], space: ["Mellanslag", "Space"], enter: ["Enter", "Enter"],

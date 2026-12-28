@@ -1,5 +1,6 @@
 import type { Hud, HudPlayer, Layout } from "../game/engine";
 import { LIVERIES } from "../game/liveries";
+import { OFF_LIMIT } from "../game/physics";
 import type { TrackDef } from "../game/track";
 import { clock, tr, type Key, type Lang } from "../lib/i18n";
 import { TrackMap } from "./ui";
@@ -24,7 +25,7 @@ function Dash({ p, lang, small }: { p: HudPlayer; lang: Lang; small: boolean }) 
         <div className="hud-speed"><b>{Math.round(p.kmh)}</b><span>km/h</span><em>{p.gear < 0 ? "R" : p.gear}</em></div>
         <div className="hud-rpm"><span style={{ width: `${Math.min(100, p.rpm * 96)}%` }} className={p.rpm > 0.92 ? "hot" : ""} /></div>
       </div>
-      {p.finish ? <div className="hud-note done">{t("finished")} · {p.place}{ord(p.place, lang)}</div> : p.fallen ? <div className="hud-note">{t("fallen")}</div> : p.wrong ? <div className="hud-note bad">{t("wrong")}</div> : null}
+      {p.finish ? <div className="hud-note done">{t("finished")} · {p.place}{ord(p.place, lang)}</div> : p.fallen ? <div className="hud-note">{t("fallen")}</div> : p.cut ? <div className="hud-note bad">{t("cut")}</div> : p.off > 1.5 ? <div className="hud-note bad">{t("offroad")} {Math.max(1, Math.ceil(OFF_LIMIT - p.off))}</div> : p.wrong ? <div className="hud-note bad">{t("wrong")}</div> : null}
     </>
   );
 }
