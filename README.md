@@ -51,3 +51,17 @@ corner is too tight and that every jump can be made in the dry and in the rain.
 
 Add `?debug` to the address to reach the engine as `game` in the console.
 The header, theme toggle and support panel are shared with the other Nassau apps.
+
+## Shared leaderboard
+
+`src/worker.ts` answers `api/scores` and hands everything else to the built game. The ten quickest laps per
+track and weather are kept in the app's D1 database (`wrangler.json`, `migrations/`), one row per player: a
+nickname, the car, the time and a random number made in the browser. No addresses are stored. Laps quicker than
+`FLOOR` in `src/lib/boards.ts` are refused, but the times come from the players' browsers, so a determined
+cheat can still post a false one. Raise `SEASON` when the physics change enough to make old times unfair.
+`npm run dev` runs the same handler on a database in memory. Without the server the leaderboard is left out.
+
+## Rivals that adapt
+
+`src/game/adapt.ts` moves the rivals' pace after each race by how clearly it was won or lost, at most 6 % at a
+time and 20 % in all. It starts over with a new level or a new visit, and can be turned off in the menu.

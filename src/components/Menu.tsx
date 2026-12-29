@@ -9,6 +9,8 @@ import type { Weather } from "../game/surface";
 import type { TrackDef } from "../game/track";
 import { TRACKS } from "../game/tracks";
 import { clock, tr, type Key, type Lang } from "../lib/i18n";
+import { boardKey } from "../lib/boards";
+import type { Boards } from "../lib/scores";
 import type { Bests, Prefs } from "../lib/store";
 import { CarPreview } from "./CarPreview";
 import { Segmented, Stepper, Swatch, TrackMap } from "./ui";
@@ -42,7 +44,7 @@ export function KeyHelp({ lang, two }: { lang: Lang; two: boolean }) {
   );
 }
 
-export function Menu({ lang, prefs, bests, set, onStart }: { lang: Lang; prefs: Prefs; bests: Bests; set: (p: Partial<Prefs>) => void; onStart: () => void }) {
+export function Menu({ lang, prefs, bests, boards, set, onStart, onScores }: { lang: Lang; prefs: Prefs; bests: Bests; boards: Boards | null; onScores: () => void; set: (p: Partial<Prefs>) => void; onStart: () => void }) {
   const t = (k: Key) => tr(lang, k);
   const [who, setWho] = useState(0);
   const p = Math.min(who, prefs.players - 1);
@@ -61,7 +63,18 @@ export function Menu({ lang, prefs, bests, set, onStart }: { lang: Lang; prefs: 
   const cur = TRACKS.find((q) => q.id === prefs.track) ?? TRACKS[0], winter = cur.theme === "winter";
   const camera = prefs.cameras[prefs.layout === "shared" && prefs.players === 2 ? 0 : p];
   const cams = prefs.players === 2 && prefs.layout === "shared" ? CAMERAS.filter((c) => !["chase", "far", "hood", "tv"].includes(c)) : CAMERAS;
+  const foot = (
+    <div className="menu-foot">
+      <details className="help">
+        <summary>{t("keys")}</summary>
+        <div className="help-pop"><KeyHelp lang={lang} two={prefs.players === 2} /><p className="muted small">{t("pad")} {t("drag")}</p></div>
+      </details>
+      {boards ? <button type="button" className="btn btn-secondary btn-list" onClick={onScores}>{t("toplist")}</button> : null}
+      <button type="button" className="btn btn-primary btn-start" onClick={onStart}>{t("start")}</button>
+    </div>
+  );
   return (
+    <>
     <div className="menu">
       <section className="panel garage" aria-label={t("car")}>
         <h1>NitroBlitz</h1>
@@ -83,23 +96,25 @@ export function Menu({ lang, prefs, bests, set, onStart }: { lang: Lang; prefs: 
       </section>
 
       <section className="panel setup" aria-label={t("track")}>
+        <Segmented<Level> wide label={t("level")} value={prefs.level} options={(["easy", "medium", "hard", "expert"] as const).map((id) => ({ id, text: t(id) }))} onChange={(level) => set({ level })} />
         <div className="tracks" role="group" aria-label={t("track")}>
           {TRACKS.map((d) => {
-            const best = bests[`${d.id}:${prefs.weather}`];
+            const best = bests[`${d.id}:${prefs.weather}`], top = boards?.[boardKey(d.id, prefs.weather)]?.[0];
             return (
               <button key={d.id} type="button" className={`track-card ${d.theme}${prefs.track === d.id ? " on" : ""}`} aria-pressed={prefs.track === d.id} onClick={() => set({ track: d.id, laps: d.laps })}>
                 <TrackMap def={d} />
                 <span className="track-name">{d.name}</span>
                 <span className="track-traits">{traits(d, lang)}</span>
                 {best ? <span className="track-best">{t("record")} {clock(best)}</span> : null}
+                {top ? <span className="track-traits track-top">1. {top.name} {clock(top.time)}</span> : null}
               </button>
             );
           })}
         </div>
         <div className="options">
-          <Segmented<Level> label={t("level")} value={prefs.level} options={[{ id: "easy", text: t("easy") }, { id: "medium", text: t("medium") }, { id: "hard", text: t("hard") }]} onChange={(level) => set({ level })} />
           <Segmented<Weather> label={t("weather")} value={prefs.weather} options={[{ id: "dry", text: t(winter ? "clear" : "dry") }, { id: "rain", text: t(winter ? "snowfall" : "rain") }]} onChange={(weather) => set({ weather })} />
           <Stepper label={t("opponents")} value={prefs.opponents} min={prefs.players === 1 ? 0 : 0} max={8 - prefs.players} onChange={(opponents) => set({ opponents })} />
+          <Segmented label={t("adapt")} value={prefs.adapt ? 1 : 0} options={[{ id: 1, text: t("on") }, { id: 0, text: t("off") }]} onChange={(v) => set({ adapt: v === 1 })} />
           <Stepper label={t("laps")} value={prefs.laps} min={1} max={15} onChange={(laps) => set({ laps })} />
           {prefs.players === 2 ? (
             <Segmented<Layout> wide label={t("screen")} value={prefs.layout} options={[{ id: "side", text: t("side") }, { id: "stack", text: t("stack") }, { id: "shared", text: t("shared") }]}
@@ -117,14 +132,11 @@ export function Menu({ lang, prefs, bests, set, onStart }: { lang: Lang; prefs: 
           </label>
           <Segmented<Quality> label={t("quality")} value={prefs.quality} options={[{ id: "high", text: t("high") }, { id: "low", text: t("low") }]} onChange={(quality) => set({ quality })} />
         </div>
-        <div className="menu-foot">
-          <details className="help">
-            <summary>{t("keys")}</summary>
-            <div className="help-pop"><KeyHelp lang={lang} two={prefs.players === 2} /><p className="muted small">{t("pad")} {t("drag")}</p></div>
-          </details>
-          <button type="button" className="btn btn-primary btn-start" onClick={onStart}>{t("start")}</button>
-        </div>
+        {foot}
       </section>
     </div>
+    {/* Phones: the start button stays in reach while the menu scrolls. */}
+    <div className="menu-bar">{foot}</div>
+    </>
   );
 }

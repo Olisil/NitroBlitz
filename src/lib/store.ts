@@ -5,12 +5,12 @@ import type { Quality } from "../game/render/world";
 import type { Weather } from "../game/surface";
 
 export interface Prefs {
-  players: 1 | 2; track: string; level: Level; opponents: number; laps: number; weather: Weather;
+  players: 1 | 2; track: string; level: Level; adapt: boolean; opponents: number; laps: number; weather: Weather;
   cars: [{ car: number; livery: number }, { car: number; livery: number }];
   cameras: [CameraId, CameraId]; layout: Layout; quality: Quality; muted: boolean;
 }
 export const DEFAULTS: Prefs = {
-  players: 1, track: "klippan", level: "medium", opponents: 5, laps: 4, weather: "dry",
+  players: 1, track: "klippan", level: "medium", adapt: true, opponents: 5, laps: 4, weather: "dry",
   cars: [{ car: 0, livery: 0 }, { car: 1, livery: 1 }], cameras: ["chase", "chase"], layout: "side", quality: "high", muted: false,
 };
 const read = <T,>(k: string, d: T): T => { try { const v = localStorage.getItem(`nitroblitz:${k}`); return v ? { ...d, ...JSON.parse(v) } : d; } catch { return d; } };

@@ -1,6 +1,6 @@
 import { clamp, lerp } from "./math";
 
-export type SurfaceId = "asphalt" | "kerb" | "grass" | "gravel" | "water" | "oil" | "ice" | "snow" | "dirt" | "powder";
+export type SurfaceId = "asphalt" | "kerb" | "grass" | "gravel" | "water" | "oil" | "ice" | "snow" | "dirt" | "powder" | "drift";
 
 interface Surface {
   /** Friction coefficient on dry tyres at walking pace. */
@@ -25,6 +25,7 @@ export const SURFACES: Record<SurfaceId, Surface> = {
   ice: { mu: 0.4, fast: 0.3, drag: 0.05, splash: 0, wet: -0.02 },
   dirt: { mu: 1.22, fast: 1.08, drag: 0.45, splash: 0.004, wet: -0.12 },
   powder: { mu: 0.7, fast: 0.52, drag: 2, splash: 0.08, wet: 0.02 },
+  drift: { mu: 0.62, fast: 0.5, drag: 19, splash: 0.55, wet: 0.05 },
   snow: { mu: 1.14, fast: 0.97, drag: 0.5, splash: 0.02, wet: 0.02 },
 };
 

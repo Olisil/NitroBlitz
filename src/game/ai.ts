@@ -4,7 +4,7 @@ import { CAR, steerReach, type Car, type Controls } from "./physics";
 import type { Track } from "./track";
 import trained from "./trained.json";
 
-export type Level = "easy" | "medium" | "hard";
+export type Level = "easy" | "medium" | "hard" | "expert";
 
 /** What a driver has learned. The values come from tools/train.ts, which races them for real. */
 export interface Brain {
@@ -27,6 +27,7 @@ export const LEVELS: Record<Level, { pace: [number, number]; error: number; wand
   easy: { pace: [0.46, 0.61], error: 0.05, wander: 0.7, follow: 0.07 },
   medium: { pace: [0.53, 0.68], error: 0.03, wander: 0.45, follow: 0.06 },
   hard: { pace: [0.64, 0.79], error: 0.012, wander: 0.2, follow: 0.03 },
+  expert: { pace: [0.77, 0.95], error: 0.005, wander: 0.1, follow: 0.01 },
 };
 
 export const RAYS = [-1.25, -0.8, -0.45, -0.2, 0, 0.2, 0.45, 0.8, 1.25];

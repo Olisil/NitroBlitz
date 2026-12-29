@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { clamp, fbm, lerp, noise2, rng, smooth } from "../math";
-import { KERB, meander, patchEdge, SHOULDER, shoulder, WALL_T, type Solid, type ThemeId, type Track } from "../track";
+import { KERB, driftHeight, meander, patchEdge, SHOULDER, shoulder, WALL_T, type Solid, type ThemeId, type Track } from "../track";
 import type { Weather } from "../surface";
 import { terrainOf } from "../terrain";
 import { banner, grain, roadTexture, waterNormal } from "./textures";
@@ -378,6 +378,27 @@ export class World {
       }
     }
 
+    // Snowdrifts along the edges, placed where the cars feel them.
+    if (t.drifts.length) {
+      const all: THREE.BufferGeometry[] = [], NU = 16, NV = 10, tone = new THREE.Color();
+      for (const q of t.drifts) {
+        const pos: number[] = [], cl: number[] = [], id: number[] = [];
+        for (let i = 0; i <= NU; i++) for (let k = 0; k <= NV; k++) {
+          const u = (i / NU) * 2 - 1, v = (k / NV) * 2 - 1, d = q.d + v * q.wide, p = t.point(q.s + u * q.len, d);
+          const up = driftHeight(q, u, v), e = Math.abs(d) - W;
+          pos.push(p.x, p.y + (e > 0 ? shoulder(e) : 0) + up * 1.5 - (up < 0.02 ? 0.12 : 0), p.z);
+          tone.set("#9dbdd6").lerp(WHITE, clamp((up / q.high) * 1.15, 0, 1)); cl.push(tone.r, tone.g, tone.b);
+          if (i && k) { const a = (i - 1) * (NV + 1) + k - 1, b = a + NV + 1; id.push(a, a + 1, b, b, a + 1, b + 1); }
+        }
+        const g = new THREE.BufferGeometry();
+        g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute("color", new THREE.Float32BufferAttribute(cl, 3));
+        g.setIndex(id); g.computeVertexNormals();
+        if (g.attributes.normal.getY(Math.floor(((NU + 1) * (NV + 1)) / 2)) < 0) { g.setIndex(id.map((_, k) => id[k - (k % 3) + [0, 2, 1][k % 3]])); g.computeVertexNormals(); }
+        all.push(g);
+      }
+      add(mergeGeometries(all), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }), true);
+    }
+
     // Puddles, oil and ice.
     for (const p of t.patches) {
       const N = 40, pos: number[] = [], id: number[] = [];
@@ -497,7 +518,7 @@ export class World {
     const leaf = () => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, side: THREE.DoubleSide });
     const w = t.def.theme === "winter";
     scatter(tuftGeo(r), wind(leaf(), 0.07), hi ? (w ? 5000 : 36000) : w ? 1800 : 11000, 160000, (x, z, p) => (land(p) && p.d > 0.35 && p.d < 16 + r() * 22 && brookFree(x, z) && noise2(x / 6, z / 6) > (w ? 0.45 : 0.16) ? 0.6 + r() * 0.7 : 0), th.tuft, false, 0.25);
-    if (!w) scatter(fernGeo(r), wind(leaf(), 0.05), hi ? 420 : 200, 16000, (x, z, p) => (land(p) && p.d > 1.4 && brookFree(x, z) && fbm(x / 14, z / 14 + 3) > 0.5 ? 0.8 + r() * 0.9 : 0), ["#55b52c", "#6cc63a", "#3f9a2e"], hi, 0.2);
+    if (!w) scatter(fernGeo(r), wind(leaf(), 0.05), hi ? 700 : 260, 26000, (x, z, p) => (land(p) && p.d > 1.4 && p.d < 45 && brookFree(x, z) && fbm(x / 14, z / 14 + 3) > 0.42 ? 0.8 + r() * 0.9 : 0), ["#55b52c", "#6cc63a", "#3f9a2e"], hi, 0.2);
     if (th.flower) scatter(flowerGeo(r), wind(leaf(), 0.05), hi ? 700 : 250, 16000, (x, z, p) => (land(p) && p.d > 0.7 && brookFree(x, z) && noise2(x / 9 + 40, z / 9) > 0.66 ? 0.7 + r() * 0.6 : 0), [th.flower], false);
 
     // Trees keep clear of the road's sight lines, thinner near it and in groves further out.
@@ -508,10 +529,14 @@ export class World {
       return true;
     };
     const wood = (x: number, z: number, p: { h: number; d: number; up: number }, lim: number) =>
-      p.h > 2.5 && p.up > 0.8 && p.d > 5.5 && brookFree(x, z) && fbm(x / 22 + 11, z / 22) > lim && spaced(x, z, 3.4) ? 0.75 + r() * 0.75 : 0;
+      p.h > 2.5 && p.up > 0.8 && p.d > 5.5 && brookFree(x, z) && fbm(x / 22 + 11, z / 22) > lim && spaced(x, z, 2.9) ? 0.75 + r() * 0.75 : 0;
     const bark = () => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, side: THREE.DoubleSide });
-    for (let k = 0; k < 2; k++) scatter(spruceGeo(rng(91 + k), w), wind(bark(), 0.0011), hi ? 120 : 70, 9000, (x, z, p) => wood(x, z, p, 0.44), ["#ffffff", "#e2f0d8", "#cfe6d8"], true, 0.07, 0.42);
-    if (th.leafy) scatter(leafyGeo(rng(17)), wind(bark(), 0.0016), hi ? 120 : 60, 9000, (x, z, p) => wood(x, z, p, 0.42) * 0.9, th.leafy, true, 0.08, 0.42);
+    for (let k = 0; k < 2; k++) scatter(spruceGeo(rng(91 + k), w, hi), wind(bark(), 0.0011), hi ? 215 : 105, 16000, (x, z, p) => wood(x, z, p, 0.35), ["#ffffff", "#e2f0d8", "#cfe6d8"], true, 0.07, 0.42);
+    if (th.leafy) scatter(leafyGeo(rng(17)), wind(bark(), 0.0016), hi ? 200 : 90, 16000, (x, z, p) => wood(x, z, p, 0.33) * 0.9, th.leafy, true, 0.08, 0.42);
+
+    // Bushes fill in between the road and the trees. Cars brush straight through them.
+    const bushy = w ? ["#e9f0f4", "#cfdcd6", "#b9cbc0"] : th.leafy ? [...th.leafy, "#5f8a34", "#739a3a"] : ["#4f8f34", "#66a53c", "#3d7a35", "#7fae45"];
+    scatter(bushGeo(rng(29)), wind(bark(), 0.012), hi ? 620 : 210, 26000, (x, z, p) => (land(p) && p.d > 2.6 && p.d < 40 && brookFree(x, z) && fbm(x / 12 + 31, z / 12) > 0.43 ? 0.55 + r() * 0.85 : 0), bushy, hi, 0.15);
 
     // Boulders, plus dark blocks by each jump like marshals' markers.
     const rockMat = new THREE.MeshStandardMaterial({ roughness: 0.95, flatShading: true });
@@ -686,11 +711,11 @@ function trunk(T: Tri[], h: number, r0: number, c: THREE.Color) {
   }
 }
 /** Spruce: whorls of drooping boughs, each a bent, ragged-edged strip that is light at its tip. */
-function spruceGeo(r: () => number, snowy: boolean) {
+function spruceGeo(r: () => number, snowy: boolean, fine: boolean) {
   const T: Tri[] = [], H = 9 + r() * 2;
   trunk(T, H * 0.96, 0.2, new THREE.Color("#5a4030"));
   const dark = new THREE.Color("#164a26"), mid = new THREE.Color("#2b7a31"), tip = new THREE.Color(snowy ? "#f3f8fb" : "#67b03c");
-  const tiers = 15;
+  const tiers = fine ? 15 : 10;
   for (let t = 0; t < tiers; t++) {
     const u = t / (tiers - 1), y = lerp(1.1, H * 0.95, u ** 0.92), R = lerp(2.5, 0.3, u ** 0.85) * (0.88 + r() * 0.25);
     const n = Math.round(lerp(12, 5, u)), turn = r() * 6.28;
@@ -702,6 +727,8 @@ function spruceGeo(r: () => number, snowy: boolean) {
       const cd = dark.clone().multiplyScalar(tone), cm = mid.clone().multiplyScalar(tone), ct = tip.clone().multiplyScalar(snowy ? 1 : tone);
       for (const s of [1, -1]) {
         const a1 = at(0.38, s * 0.85, -0.14 * L), a2 = at(0.52, s * 0.4), a3 = at(0.8, s * 0.72, -0.12 * L), m1 = at(0.45, 0, 0.05), m2 = at(0.78, 0, 0.03);
+        // Phones: the same outline in three triangles a side.
+        if (!fine) { T.push([root, a1, m1, cd, cm, cm], [m1, a1, a3, cm, ct, ct], [m1, a3, end, cm, ct, ct]); continue; }
         T.push([root, a1, m1, cd, cm, cm], [m1, a1, a2, cm, ct, cm], [m1, a2, m2, cm, cm, cm], [a2, a3, m2, cm, ct, cm], [m2, a3, end, cm, ct, ct]);
       }
     }
@@ -723,6 +750,18 @@ function leafyGeo(r: () => number) {
   const g = build(T), n = g.attributes.normal, p = g.attributes.position, mid = V(0, 4.6, 0), v = V(0, 0, 0);
   for (let i = 0; i < n.count; i++) { v.set(p.getX(i), p.getY(i), p.getZ(i)).sub(mid).normalize(); v.y += 0.5; v.normalize(); n.setXYZ(i, v.x, v.y, v.z); }
   return g;
+}
+/** A low, round shrub of leaf cards. White, tinted per plant. */
+function bushGeo(r: () => number) {
+  const T: Tri[] = [];
+  for (let i = 0; i < 58; i++) {
+    const y = r(), a = r() * 6.283, q = Math.sqrt(1 - y * y * 0.9), n = V(q * Math.cos(a), y, q * Math.sin(a));
+    const p = V(n.x * 0.85, 0.12 + n.y * 0.85, n.z * 0.85).multiplyScalar(0.72 + r() * 0.34), s = 0.17 + r() * 0.15;
+    const u = V(r() - 0.5, r() - 0.5, r() - 0.5).cross(n).normalize().multiplyScalar(s), w = n.clone().cross(u).normalize().multiplyScalar(s).addScaledVector(n, 0.07);
+    const g = 0.5 + 0.5 * y + r() * 0.16, c = new THREE.Color(g, g, g), d = new THREE.Color(g * 0.76, g * 0.78, g * 0.74);
+    T.push([p.clone().sub(u), p.clone().sub(w), p.clone().add(u), d, c, d], [p.clone().sub(u), p.clone().add(u), p.clone().add(w), d, d, c]);
+  }
+  return softNormals(build(T), 0.7);
 }
 function rockGeo(r: () => number) {
   const g = new THREE.IcosahedronGeometry(1, 1), p = g.attributes.position, seed = r() * 90, v = V(0, 0, 0);

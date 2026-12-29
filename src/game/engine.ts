@@ -93,7 +93,7 @@ export class Engine {
     this.skids = new Skids(this.scene);
     this.ce = new CarEffects(this.fx, this.skids, setup.track.theme, setup.weather, this.quality === "high" ? 1 : 0.5);
     if (setup.weather === "rain") this.rain = new Rain(this.scene, setup.track.theme === "winter");
-    this.tyres = new Tyres(this.scene, race.track);
+    this.tyres = new Tyres(this.scene, race.track, this.quality === "high");
     this.ai = new AiView(this.scene, race);
     this.models = race.entries.map((e) => {
       const m = new CarModel(SPECS.indexOf(e.car.spec), e.livery);

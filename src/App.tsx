@@ -3,15 +3,22 @@ import { HeaderNav } from "./components/HeaderNav";
 import { HudView } from "./components/HudView";
 import { Logo } from "./components/Logo";
 import { KeyHelp, Menu } from "./components/Menu";
+import { Scores, SaveScore } from "./components/Scores";
+import { Touch } from "./components/Touch";
 import { Swatch } from "./components/ui";
+import { adapt } from "./game/adapt";
 import { Engine, type Hud } from "./game/engine";
 import type { Command } from "./game/input";
 import { TRACKS } from "./game/tracks";
 import { clock, storedLang, tr, type Key, type Lang } from "./lib/i18n";
+import { fetchBoards, type Boards } from "./lib/scores";
+import { boardKey } from "./lib/boards";
 import { loadBests, loadPrefs, saveBests, savePrefs, type Prefs } from "./lib/store";
 import { ThemeToggle } from "./theme";
 
 type Screen = "menu" | "loading" | "race" | "paused" | "results";
+/** Focus without scrolling, so a long result list still opens at the top. */
+const focusStill = (b: HTMLButtonElement | null) => b?.focus({ preventScroll: true });
 const seed = () => Math.floor(Math.random() * 1e6);
 
 export default function App() {
@@ -20,9 +27,13 @@ export default function App() {
   const [bests, setBests] = useState(loadBests);
   const [screen, setScreen] = useState<Screen>("menu");
   const [hud, setHud] = useState<Hud | null>(null);
-  const [result, setResult] = useState<{ hud: Hud; record: boolean } | null>(null);
+  const [result, setResult] = useState<{ hud: Hud; record: boolean; tuned: number; lap: { time: number; car: number } | null } | null>(null);
   const [aiView, setAiView] = useState(false);
   const [camNote, setCamNote] = useState<{ p: number; text: string } | null>(null);
+  const [boards, setBoards] = useState<Boards | null>(null);
+  const [listOpen, setListOpen] = useState(false);
+  /** How much quicker or slower the rivals drive after the races so far. Starts over with a new level and a new visit. */
+  const tune = useRef(0);
   const [failed, setFailed] = useState(false);
   const canvas = useRef<HTMLCanvasElement>(null), stage = useRef<HTMLDivElement>(null);
   const engine = useRef<Engine | null>(null);
@@ -34,6 +45,9 @@ export default function App() {
   const setLang = (l: Lang) => { setLangState(l); try { localStorage.setItem("nitroblitz:lang", l); } catch { /* private mode */ } };
   useEffect(() => { document.documentElement.lang = lang; }, [lang]);
   const update = useCallback((p: Partial<Prefs>) => setPrefs((q) => { const n = { ...q, ...p }; savePrefs(n); return n; }), []);
+
+  useEffect(() => { void fetchBoards().then((b) => { if (b) setBoards(b); }); }, []);
+  useEffect(() => { tune.current = 0; }, [prefs.level, prefs.adapt]);
 
   const attract = useCallback(() => {
     const { prefs: p } = live.current;
@@ -48,7 +62,7 @@ export default function App() {
     // Two frames, so the loading note is painted before the world is built.
     requestAnimationFrame(() => requestAnimationFrame(() => {
       e.quality = p.quality; e.layout = p.layout; e.cameras = [...p.cameras];
-      e.load({ track: TRACKS.find((q) => q.id === p.track) ?? TRACKS[0], weather: p.weather, level: p.level, laps: p.laps, humans: p.cars.slice(0, p.players), opponents: p.opponents, seed: seed() }, false);
+      e.load({ track: TRACKS.find((q) => q.id === p.track) ?? TRACKS[0], weather: p.weather, level: p.level, laps: p.laps, humans: p.cars.slice(0, p.players), opponents: p.opponents, tune: p.adapt ? tune.current : 0, seed: seed() }, false);
       setHud(e.hud());
       setScreen("race");
       canvas.current?.focus();
@@ -86,7 +100,17 @@ export default function App() {
       const { prefs: p, bests: b } = live.current, key = `${p.track}:${p.weather}`;
       const best = Math.min(...h.players.map((q) => q.best || Infinity)), record = best < (b[key] ?? Infinity);
       if (record) { const n = { ...b, [key]: best }; setBests(n); saveBests(n); }
-      window.setTimeout(() => { if (engine.current?.race && live.current.screen === "race") { setResult({ hud: engine.current.hud(), record }); setScreen("results"); } }, 2600);
+      const fast = [...h.players.keys()].sort((x, y) => (h.players[x].best || Infinity) - (h.players[y].best || Infinity))[0];
+      const lap = Number.isFinite(best) ? { time: best, car: p.cars[fast].car } : null;
+      window.setTimeout(() => {
+        const race = engine.current?.race;
+        if (!race || live.current.screen !== "race") return;
+        const before = tune.current;
+        if (p.adapt) tune.current = adapt(before, race.margin());
+        setResult({ hud: engine.current!.hud(), record, tuned: tune.current - before, lap });
+        setScreen("results");
+        void fetchBoards().then((n) => { if (n) setBoards(n); });
+      }, 2600);
     };
     e.onCommand = command;
     if (new URLSearchParams(location.search).has("debug")) (window as unknown as { game: Engine }).game = e;
@@ -112,7 +136,7 @@ export default function App() {
   const name = (e: Hud["board"][number]) => (e.human < 0 ? e.name : prefs.players === 1 ? t("you") : `${t("player")} ${e.human + 1}`);
 
   return (
-    <div className="app">
+    <div className={`app${playing || screen === "loading" ? " racing" : ""}`}>
       <header className="topbar app-header home-header">
         <div className="app-header-start">
           <a className="app-logo" href="#" aria-label="NitroBlitz" onClick={(e) => { e.preventDefault(); if (screen !== "menu" && screen !== "loading") toMenu(); }}><Logo /></a>
@@ -140,7 +164,16 @@ export default function App() {
           </div>
         ) : null}
         {screen === "race" ? <Touch engine={engine} lang={lang} /> : null}
-        {screen === "menu" && !failed ? <Menu lang={lang} prefs={prefs} bests={bests} set={update} onStart={start} /> : null}
+        {screen === "menu" && !failed ? <Menu lang={lang} prefs={prefs} bests={bests} boards={boards} set={update} onStart={start} onScores={() => setListOpen(true)} /> : null}
+        {screen === "menu" && listOpen && boards ? (
+          <div className="cover" onClick={(e) => { if (e.target === e.currentTarget) setListOpen(false); }}>
+            <div className="panel dialog" role="dialog" aria-label={t("toplist")} onKeyDown={(e) => { if (e.key === "Escape") setListOpen(false); }}>
+              <h2>{t("toplist")}</h2>
+              <Scores lang={lang} boards={boards} track={prefs.track} weather={prefs.weather} pick />
+              <div className="button-row"><button type="button" className="btn btn-primary" autoFocus onClick={() => setListOpen(false)}>{t("close")}</button></div>
+            </div>
+          </div>
+        ) : null}
         {screen === "loading" ? <div className="cover"><p className="loading">{t("loading")}</p></div> : null}
         {screen === "paused" ? (
           <div className="cover">
@@ -170,8 +203,16 @@ export default function App() {
                   ))}
                 </tbody>
               </table>
+              {Math.abs(result.tuned) >= 0.005 ? <p className="tuned">{t(result.tuned > 0 ? "faster" : "slower").replace("%", `${Math.max(1, Math.round(Math.abs(result.tuned) * 100))} %`)}</p> : null}
+              {boards ? (
+                <>
+                  <h3>{t("toplist")}</h3>
+                  {result.lap ? <SaveScore key={result.lap.time} lang={lang} board={boards[boardKey(prefs.track, prefs.weather)] ?? []} track={prefs.track} weather={prefs.weather} lap={result.lap} onSaved={setBoards} /> : null}
+                  <Scores lang={lang} boards={boards} track={prefs.track} weather={prefs.weather} />
+                </>
+              ) : null}
               <div className="button-row">
-                <button type="button" className="btn btn-primary" autoFocus onClick={start}>{t("again")}</button>
+                <button type="button" className="btn btn-primary" ref={focusStill} onClick={start}>{t("again")}</button>
                 <button type="button" className="btn btn-secondary" onClick={next}>{t("next")}</button>
                 <button type="button" className="btn" onClick={toMenu}>{t("menu")}</button>
               </div>
@@ -180,30 +221,6 @@ export default function App() {
         ) : null}
       </main>
       <footer className="footer"><span>Version {__APP_VERSION__}</span><span className="muted">© Nassau AB</span></footer>
-    </div>
-  );
-}
-
-/** On-screen pedals for phones and tablets: the car accelerates by itself, two thumbs do the rest. */
-function Touch({ engine, lang }: { engine: React.RefObject<Engine | null>; lang: Lang }) {
-  const [on] = useState(() => matchMedia("(pointer: coarse)").matches);
-  useEffect(() => {
-    const e = engine.current;
-    if (!on || !e) return;
-    Object.assign(e.input.touch, { on: true, throttle: 1 });
-    return () => { Object.assign(e.input.touch, { on: false, throttle: 0, steer: 0, brake: 0, hand: false }); };
-  }, [on, engine]);
-  if (!on) return null;
-  const hold = (f: (down: boolean) => void) => ({
-    onPointerDown: (ev: React.PointerEvent) => { ev.preventDefault(); (ev.target as HTMLElement).setPointerCapture(ev.pointerId); f(true); },
-    onPointerUp: () => f(false), onPointerCancel: () => f(false), onContextMenu: (ev: React.MouseEvent) => ev.preventDefault(),
-  });
-  const touch = () => engine.current!.input.touch;
-  const steer = (v: number) => hold((d) => { const q = touch(); q.throttle = 1; if (d) q.steer = v; else if (q.steer === v) q.steer = 0; });
-  return (
-    <div className="touch">
-      <div><button type="button" aria-label="←" {...steer(1)}>←</button><button type="button" aria-label="→" {...steer(-1)}>→</button></div>
-      <div><button type="button" {...hold((d) => { touch().hand = d; })}>{tr(lang, "hand")}</button><button type="button" {...hold((d) => { touch().throttle = 1; touch().brake = d ? 1 : 0; })}>{lang === "sv" ? "Broms" : "Brake"}</button></div>
     </div>
   );
 }

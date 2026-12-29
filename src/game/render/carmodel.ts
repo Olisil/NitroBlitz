@@ -223,12 +223,20 @@ function wheelGeometry() {
   const back = new THREE.CylinderGeometry(r * 0.66, r * 0.66, 0.02, 24); back.rotateZ(Math.PI / 2); back.translate(-0.06, 0, 0);
   return { tyre, rim: mergeGeometries(rim.map((q) => (q.index ? q.toNonIndexed() : q))), disc: d, back };
 }
+let glowTex: THREE.Texture | null = null;
+function halo() {
+  const { c, g } = canvas(64, 64), q = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  q.addColorStop(0, "rgba(255,255,255,.95)"); q.addColorStop(0.25, "rgba(255,255,255,.42)"); q.addColorStop(0.6, "rgba(255,255,255,.1)"); q.addColorStop(1, "rgba(255,255,255,0)");
+  g.fillStyle = q; g.fillRect(0, 0, 64, 64);
+  return finish(c, true, false);
+}
 let wheelParts: ReturnType<typeof wheelGeometry> | null = null;
 
 export class CarModel {
   readonly root = new THREE.Group();
   readonly body = new THREE.Group();
   readonly wheels: { hub: THREE.Group; spin: THREE.Group }[] = [];
+  private readonly glows: THREE.Mesh[] = [];
   private readonly brake: THREE.MeshStandardMaterial;
   private readonly own: { dispose(): void }[] = [];
 
@@ -239,7 +247,7 @@ export class CarModel {
     const flat = new THREE.MeshPhysicalMaterial({ color: l.second, roughness: 0.35, clearcoat: 1, clearcoatRoughness: 0.08 });
     const rimMat = new THREE.MeshStandardMaterial({ color: ["#c9cdd2", "#26282c", "#d9b45a", "#f0f0ee"][(livery + model) % 4], roughness: 0.3, metalness: 0.75 });
     const lamp = new THREE.MeshStandardMaterial({ color: "#ffffff", emissive: "#fff2d2", emissiveIntensity: 2.6, roughness: 0.2 });
-    this.brake = new THREE.MeshStandardMaterial({ color: "#5a0808", emissive: "#ff1208", emissiveIntensity: 0.6, roughness: 0.3 });
+    this.brake = new THREE.MeshStandardMaterial({ color: "#3a0505", emissive: "#ff0a04", emissiveIntensity: 0.12, roughness: 0.3 });
     this.own.push(map, paint, flat, rimMat, lamp, this.brake);
     const add = (g: THREE.BufferGeometry | THREE.BufferGeometry[], m: THREE.Material, cast = true) => {
       const geo = Array.isArray(g) ? mergeGeometries(g.map((q) => (q.index ? q.toNonIndexed() : q))) : g;
@@ -294,7 +302,18 @@ export class CarModel {
     }
     dark.push(boxAt(0.95, 0.15, 0.03, 0, 0.36, -z));
     tails.push(boxAt(0.12, 0.05, 0.03, 0, 0.27, -z - 0.012));
+    // Third brake light under the wing.
+    tails.push(boxAt(0.62, 0.035, 0.03, 0, wh - 0.035, wz - 0.12));
     add(dark, black, false); add(lights, lamp, false); add(tails, this.brake, false);
+
+    glowTex ??= halo();
+    const gm = new THREE.MeshBasicMaterial({ map: glowTex, color: "#ff1a0a", transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, side: THREE.DoubleSide });
+    this.own.push(gm);
+    for (const [x, gy, w, h, gz] of [[0.55, sh.deck - 0.14, 1.25, 0.85, -z - 0.09], [-0.55, sh.deck - 0.14, 1.25, 0.85, -z - 0.09], [0, wh - 0.035, 1.5, 0.5, wz - 0.18]]) {
+      const pg = new THREE.PlaneGeometry(w, h), q = new THREE.Mesh(pg, gm);
+      q.position.set(x, gy, gz); q.rotation.y = Math.PI; q.visible = false; q.renderOrder = 4;
+      this.own.push(pg); this.glows.push(q); this.body.add(q);
+    }
 
     wheelParts ??= wheelGeometry();
     for (let i = 0; i < 4; i++) {
@@ -309,6 +328,10 @@ export class CarModel {
     }
     this.root.add(this.body);
   }
-  setBrake(on: boolean) { this.brake.emissiveIntensity = on ? 5 : 0.7; }
+  /** Dim tail lamps while driving; full red with a glow while braking. */
+  setBrake(on: boolean) {
+    this.brake.emissiveIntensity = on ? 2.6 : 0.12;
+    for (const g of this.glows) g.visible = on;
+  }
   dispose() { this.own.forEach((o) => o.dispose()); this.root.removeFromParent(); }
 }

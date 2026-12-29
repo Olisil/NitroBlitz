@@ -68,3 +68,12 @@ export class Input {
     removeEventListener("keydown", this.onDown); removeEventListener("keyup", this.onUp); removeEventListener("blur", this.clear);
   }
 }
+
+/**
+ * Joystick position (−1…1, y down) to controls. Both reach full before the rim, so a thumb held
+ * diagonally gives full throttle and nearly full lock at once.
+ */
+export function stick(x: number, y: number) {
+  const past = (v: number, from: number, to: number) => Math.min(1, Math.max(0, (Math.abs(v) - from) / (to - from)));
+  return { steer: -Math.sign(x) * past(x, 0.1, 0.78) ** 1.25 || 0, throttle: y < 0 ? past(y, 0.14, 0.58) : 0, brake: y > 0 ? past(y, 0.2, 0.62) : 0 };
+}

@@ -1,3 +1,8 @@
+import { adapt } from "../src/game/adapt";
+import { stick } from "../src/game/input";
+import { CARS, cleanName, FLOOR } from "../src/lib/boards";
+import { handleApi, type D1 } from "../src/server/api";
+import { memoryDb } from "../src/server/dev";
 import { describe, expect, it } from "vitest";
 import { racingLine } from "../src/game/line";
 import { Car, SPECS } from "../src/game/physics";
@@ -96,3 +101,44 @@ it("a full field finishes, nobody gets lost and harder levels are quicker", () =
   const [e, m, h] = [time("easy"), time("medium"), time("hard")];
   expect(e).toBeGreaterThan(m); expect(m).toBeGreaterThan(h);
 }, 60000);
+
+describe("snowdrifts, touch and rivals that adapt", () => {
+  it("a snowdrift slows a car well below what the open road does", () => {
+    const t = new Track(TRACKS.find((q) => q.theme === "winter")!);
+    expect(t.drifts.length).toBeGreaterThan(20);
+    const q = t.drifts[0], run = (d: number) => { const c = new Car(SPECS[1], t, "dry"); c.place(q.s - q.len - 1, d, 22); for (let i = 0; i < 80; i++) c.step(DT, go); return c.speed; };
+    expect(run(q.d)).toBeLessThan(run(0) - 4);
+  });
+  it("one thumb held diagonally gives full throttle and nearly full lock", () => {
+    const c = stick(0.707, -0.707);
+    expect(c.throttle).toBe(1); expect(c.steer).toBeLessThan(-0.8); expect(c.brake).toBe(0);
+    expect(stick(0, 1)).toEqual({ steer: 0, throttle: 0, brake: 1 });
+    expect(stick(0.05, 0.05)).toEqual({ steer: 0, throttle: 0, brake: 0 });
+  });
+  it("rivals get quicker after a clear win, slower after a defeat, within limits", () => {
+    expect(adapt(0, 0.05)).toBeGreaterThan(0.02); expect(adapt(0, -0.05)).toBeLessThan(-0.02);
+    expect(adapt(0, null)).toBe(0); expect(adapt(0.19, 1)).toBe(0.2);
+    const time = (tune: number) => { const r = new Race({ track: TRACKS[0], weather: "dry", level: "medium", laps: 1, humans: [], opponents: 3, seed: 4, tune }); while (r.time < 90 && r.entries.some((e) => !e.finish)) r.step([]); return Math.min(...r.entries.map((e) => e.finish)); };
+    expect(time(0.15)).toBeLessThan(time(-0.15) - 1);
+  });
+});
+
+describe("shared leaderboard", () => {
+  const post = (db: D1, b: object) => handleApi(new Request("http://x/nitroblitz/api/scores", { method: "POST", headers: { "content-type": "application/json", "cf-connecting-ip": String(Math.random()) }, body: JSON.stringify(b) }), db);
+  const id = (n: number) => n.toString(16).padStart(32, "0"), lap = { name: "Åsa", track: "klippan", weather: "dry", car: 1, time: 25.5, player: id(1) };
+  it("knows every track and car", () => { expect(Object.keys(FLOOR).sort()).toEqual(TRACKS.map((t) => t.id).sort()); expect(CARS).toBe(SPECS.length); });
+  it("keeps each player's best and the ten quickest", async () => {
+    const db = memoryDb();
+    for (let i = 1; i <= 12; i++) expect((await post(db, { ...lap, player: id(i), time: 24 + i }))!.status).toBe(200);
+    const slower = await (await post(db, { ...lap, player: id(3), time: 40 }))!.json(); expect(slower.place).toBe(3);
+    const better = await (await post(db, { ...lap, player: id(12), time: 24.5 }))!.json(); expect(better.place).toBe(1);
+    expect(better.boards["klippan:dry"]).toHaveLength(10);
+    expect(better.boards["klippan:dry"][0]).toEqual({ name: "Åsa", car: 1, time: 24.5 });
+    const all = await (await handleApi(new Request("http://x/api/scores"), db))!.json(); expect(all.boards).toEqual(better.boards);
+  });
+  it("refuses impossible laps, unknown tracks and bad names", async () => {
+    const db = memoryDb();
+    for (const b of [{ time: 5 }, { time: "x" }, { track: "constructor" }, { car: 9 }, { player: "1" }, { name: "a" }, { name: "<>" }, { name: "N4zi" }]) expect((await post(db, { ...lap, ...b }))!.status).toBe(400);
+    expect(cleanName("  <b>Kalle</b> ")).toBe("bKalleb");
+  });
+});

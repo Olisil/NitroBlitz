@@ -13,6 +13,8 @@ export interface RaceSetup {
   /** Car model (index into SPECS) and livery for each human, 0–2 of them. */
   humans: { car: number; livery: number }[];
   opponents: number;
+  /** Fine adjustment of the drivers' pace from earlier results: 0.05 is five per cent quicker. */
+  tune?: number;
   seed: number;
 }
 
@@ -62,7 +64,7 @@ export class Race {
       car.place(this.track.startS - back, slot % 2 ? -2.6 : 2.6);
       car.progress = -back;
       const q = total > 1 ? slot / (total - 1) : 0.5;
-      const pace = paceOverride ?? lv.pace[0] + (lv.pace[1] - lv.pace[0]) * (0.15 + 0.7 * q + 0.15 * rand());
+      const pace = paceOverride ?? Math.min(0.98, (1 + (setup.tune ?? 0)) * (lv.pace[0] + (lv.pace[1] - lv.pace[0]) * (0.15 + 0.7 * q + 0.15 * rand())));
       const livery = h >= 0 ? setup.humans[h].livery : liveries.splice(Math.floor(rand() * liveries.length), 1)[0];
       this.entries.push({
         car, human: h, livery, name: h >= 0 ? "" : NAMES[livery % NAMES.length],
@@ -102,8 +104,11 @@ export class Race {
     if (done > e.lap) {
       const t = this.time - e.lapStart;
       e.lap = done;
-      e.last = t;
-      if (!e.best || t < e.best) e.best = t;
+      // The lap of honour is driven by the computer and does not count.
+      if (!e.finish) {
+        e.last = t;
+        if (!e.best || t < e.best) e.best = t;
+      }
       e.lapStart = this.time;
       if (done >= this.setup.laps && !e.finish) {
         e.finish = this.time;
@@ -114,6 +119,17 @@ export class Race {
     const along = car.vx * p.tx + car.vz * p.tz;
     e.wrong = along < -3 && car.vf > 2 ? e.wrong + DT : 0;
     if (!this.over) this.over = this.entries.every((q) => q.finish || q.human < 0) && this.entries.some((q) => q.human >= 0);
+  }
+
+  /**
+   * How clearly the best human beat, or was beaten by, the quickest rival: the gap as a share of
+   * the race time, positive for a win. Rivals still driving are timed by their average speed.
+   */
+  margin(): number | null {
+    const total = this.setup.laps * this.track.length;
+    const time = (e: Entry) => e.finish || (this.time * total) / Math.max(1, e.car.progress);
+    const me = Math.min(...this.entries.filter((e) => e.human >= 0).map(time)), rival = Math.min(...this.entries.filter((e) => e.human < 0).map(time));
+    return Number.isFinite(me) && Number.isFinite(rival) ? (rival - me) / me : null;
   }
 
   private rank() {

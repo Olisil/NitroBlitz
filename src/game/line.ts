@@ -14,7 +14,7 @@ export interface RacingLine {
 export function racingLine(t: Track, weather: Weather): RacingLine {
   const n = t.n;
   const lo = new Float32Array(n), hi = new Float32Array(n);
-  const edge = t.half - CAR.wid / 2 - 0.35;
+  const edge = t.half - CAR.wid / 2 - (t.drifts.length ? 1.1 : 0.35);
   lo.fill(-edge); hi.fill(edge);
   const span = (a: number, b: number, f: (i: number) => void) => {
     for (let m = Math.ceil(a / t.ds); m * t.ds <= b; m++) f(((m % n) + n) % n);

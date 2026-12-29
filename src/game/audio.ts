@@ -133,14 +133,25 @@ export class Sound {
   /** Makes every engine ready before the lights go out. */
   prepare(cars: Car[]) { if (this.ctx) for (const q of cars) this.bank(q.spec.id); }
 
+  private wake = () => { if (this.ctx && this.ctx.state !== "running" && this.ctx.state !== "closed") void this.ctx.resume().catch(() => {}); };
   /** Browsers only allow sound after a click or key press; the menu's start button calls this. */
   start() {
-    if (this.ctx) { void this.ctx.resume(); return; }
-    try { this.ctx = new AudioContext(); } catch { return; }
+    // iPhones mute web audio with the ring switch unless the page says that it plays media.
+    const session = (navigator as unknown as { audioSession?: { type: string } }).audioSession;
+    if (session) try { session.type = "playback"; } catch { /* older Safari */ }
+    if (this.ctx) { this.wake(); return; }
+    try { this.ctx = new AudioContext({ latencyHint: "interactive" }); } catch { return; }
     const c = this.ctx;
+    // Phones create it asleep, and put it back to sleep after a call or a locked screen.
+    this.wake();
+    for (const e of ["pointerup", "touchend", "keydown"]) addEventListener(e, this.wake, { passive: true });
     this.master = c.createGain(); this.master.gain.value = this.quiet ? 0 : this.volume;
     const comp = c.createDynamicsCompressor();
-    this.master.connect(comp).connect(c.destination);
+    if (typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches) {
+      // Phone speakers have no bass: lift the part of the engine they can play.
+      const mid = c.createBiquadFilter(); mid.type = "peaking"; mid.frequency.value = 1300; mid.Q.value = 0.6; mid.gain.value = 7;
+      this.master.connect(mid).connect(comp).connect(c.destination);
+    } else this.master.connect(comp).connect(c.destination);
     this.noise = c.createBuffer(1, c.sampleRate * 2, c.sampleRate);
     const d = this.noise.getChannelData(0);
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
@@ -242,6 +253,7 @@ export class Sound {
     Object.values(this.loops).forEach((l) => l.g.gain.setTargetAtTime(0, t, 0.05));
   }
   dispose() {
+    for (const e of ["pointerup", "touchend", "keydown"]) removeEventListener(e, this.wake);
     this.voices.forEach((v) => v.stop());
     Object.values(this.loops).forEach((l) => l.src.stop());
     void this.ctx?.close();

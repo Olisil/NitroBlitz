@@ -1,4 +1,4 @@
-import { clamp, lerp, noise2, smooth } from "./math";
+import { clamp, lerp, noise2, rng, smooth } from "./math";
 import type { SurfaceId } from "./surface";
 import { terrainOf } from "./terrain";
 
@@ -45,6 +45,14 @@ export interface Sample {
 /** What lines the road: nothing, a concrete wall, or stacks of tyres that fly when hit. */
 export type Edge = "open" | "wall" | "tyres";
 export interface Stack { x: number; y: number; z: number; idx: number; up: boolean }
+export interface Drift { s: number; d: number; len: number; wide: number; high: number; seed: number }
+/** Height of a drift at a point given in its own half-lengths: a soft mound with an uneven ridge. */
+export function driftHeight(q: Drift, u: number, v: number) {
+  const r = u * u + v * v;
+  if (r >= 1) return 0;
+  const k = 1 - r;
+  return q.high * k * k * (3 - 2 * k) * (0.86 + 0.14 * Math.sin(u * 7 + q.seed) * Math.cos(v * 4 + q.seed));
+}
 /** Trees and boulders, as circles on the ground. */
 export interface Solid { x: number; z: number; r: number }
 
@@ -83,6 +91,8 @@ export class Track {
   readonly patches: { s: number; d: number; len: number; wide: number; kind: "water" | "oil" | "ice"; seed: number }[] = [];
 
   readonly stacks: Stack[] = [];
+  /** Snow banked up along the edges in winter: soft, but they hold a car back. */
+  readonly drifts: Drift[] = [];
   private solids = new Map<number, Solid[]>();
 
   constructor(def: TrackDef) {
@@ -192,6 +202,20 @@ export class Track {
     });
     // Brooks run free under open edges.
     this.s.forEach((a, i) => { if (this.streams.some((q) => Math.abs(this.delta(q.mid, i * this.ds)) < q.width / 2 + 2)) a.edgeL = a.edgeR = "open"; });
+    if (def.theme === "winter") {
+      const r = rng(def.seed * 13);
+      for (const sg of [1, -1]) for (let m = 8 + r() * 10; m < this.length - 8; ) {
+        const len = 3.5 + r() * 5.5, a = this.s[this.index(m)], clear = [-len, 0, len].every((q) => {
+          const e = this.s[this.index(m + q)];
+          return (sg > 0 ? e.edgeL : e.edgeR) !== "wall" && e.stream < 0 && e.gap < 0;
+        });
+        if (clear && !(Math.abs(a.k) > 1 / 22 && Math.sign(a.k) === sg)) {
+          const wide = 1.5 + r() * 0.8;
+          this.drifts.push({ s: m, d: sg * (this.half + 0.75 + r() * 0.6), len, wide, high: 0.38 + r() * 0.3, seed: r() * 90 });
+        }
+        m += len * 2 + 3 + r() * 16;
+      }
+    }
     for (const sg of [1, -1]) {
       let last = { x: 1e9, z: 1e9 };
       this.s.forEach((a, i) => {
@@ -321,6 +345,17 @@ export class Track {
       else if (ad < this.half) surface = this.patchAt(at.s, d) ?? surface;
     }
     if (surface === "dirt" || surface === "grass") h += (noise2(x * 0.8, z * 0.8) - 0.5) * (surface === "dirt" ? 0.045 : 0.09);
+    if (this.drifts.length && ad > this.half - 2.6 && ad < this.half + 4.2) for (const q of this.drifts) {
+      if ((q.d > 0) !== left) continue;
+      const u = this.delta(q.s, at.s) / q.len, v = (d - q.d) / q.wide, up = driftHeight(q, u, v);
+      if (up < 0.03) continue;
+      const du = (driftHeight(q, u + 0.05, v) - up) / (0.05 * q.len), dv = (driftHeight(q, u, v + 0.05) - up) / (0.05 * q.wide);
+      // The wheels sink in, so the car ploughs through instead of being thrown into the air.
+      const firm = 0.3;
+      h += up * firm; surface = "drift";
+      gx += (du * a.tx + dv * a.tz) * firm; gz += (du * a.tz - dv * a.tx) * firm;
+      break;
+    }
     out.s = at.s; out.d = d; out.h = h; out.idx = at.idx;
     out.surface = surface;
     out.gap = gap;

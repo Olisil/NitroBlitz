@@ -148,6 +148,9 @@ export class CarEffects {
           fx.emit(x + j() * 0.4, y + 0.12, z + j() * 0.4, car.vx * 0.22 + j() * 2.2, 0.6 + r() * 1.1, car.vz * 0.22 + j() * 2.2, dust, dusty ? 0.3 + 0.22 * Math.min(1, stir) : 0.25, 0.65, dusty ? 3.4 : 2, 0.9 + r() * (dusty ? 1.6 : 0.7));
         if (v > 5 && chance(18 * rear)) fx.emit(x, y + 0.1, z, car.vx * 0.5 + j() * 3, 2 + r() * 2.5, car.vz * 0.5 + j() * 3, [dust[0] * 0.6, dust[1] * 0.6, dust[2] * 0.6], 0.95, 0.13, 0, 0.8, 11);
         this.skids.mark(w, x, y, z, dx, dz, 0.34, dusty ? [0.3, 0.24, 0.17] : [0.17, 0.14, 0.07]);
+      } else if (s === "drift") {
+        if (v > 1.5 && chance(20 + v * 6)) fx.emit(x + j() * 0.6, y + 0.15, z + j() * 0.6, car.vx * 0.45 + j() * 4, 1.2 + r() * 2.6, car.vz * 0.45 + j() * 4, [0.95, 0.98, 1], 0.55, 0.5, 2.2, 0.6 + r() * 0.6, 4);
+        this.skids.mark(w, 0, 0, 0, 0, 0, 0, [0, 0, 0]);
       } else if (s === "snow" || s === "powder") {
         if (v > 3 && chance((8 + 50 * slide) * rear)) fx.emit(x, y + 0.1, z, car.vx * 0.3 + j() * 2, 0.8 + r() * 1.2, car.vz * 0.3 + j() * 2, [0.94, 0.97, 1], 0.3, 0.5, 2.1, 0.8 + r() * 0.7);
         this.skids.mark(w, x, y, z, dx, dz, 0.14 + slide * 0.3, [0.34, 0.42, 0.5]);
@@ -258,10 +261,10 @@ export class Tyres {
   private readonly m = new THREE.Matrix4();
   private readonly one = new THREE.Vector3(1, 1, 1);
   private readonly g: Ground = { s: 0, d: 0, h: 0, gx: 0, gz: 0, surface: "asphalt", gap: -1, wall: 8, idx: 0 };
-  constructor(scene: THREE.Scene, readonly track: Track) {
+  constructor(scene: THREE.Scene, readonly track: Track, fine = true) {
     const { r, w } = TYRE;
-    const pts = [[r * 0.52, -w * 0.4], [r * 0.7, -w * 0.5], [r * 0.93, -w * 0.46], [r, -w * 0.28], [r, w * 0.28], [r * 0.93, w * 0.46], [r * 0.7, w * 0.5], [r * 0.52, w * 0.4], [r * 0.52, -w * 0.4]].map(([a, b]) => new THREE.Vector2(a, b));
-    this.mesh = new THREE.InstancedMesh(new THREE.LatheGeometry(pts, 11), new THREE.MeshStandardMaterial({ roughness: 0.9 }), Math.max(1, track.stacks.length * TYRE.high));
+    const pts = (fine ? [[r * 0.52, -w * 0.4], [r * 0.7, -w * 0.5], [r * 0.93, -w * 0.46], [r, -w * 0.28], [r, w * 0.28], [r * 0.93, w * 0.46], [r * 0.7, w * 0.5], [r * 0.52, w * 0.4], [r * 0.52, -w * 0.4]] : [[r * 0.5, -w * 0.45], [r * 0.92, -w * 0.48], [r, 0], [r * 0.92, w * 0.48], [r * 0.5, w * 0.45]]).map(([a, b]) => new THREE.Vector2(a, b));
+    this.mesh = new THREE.InstancedMesh(new THREE.LatheGeometry(pts, fine ? 11 : 9), new THREE.MeshStandardMaterial({ roughness: 0.9 }), Math.max(1, track.stacks.length * TYRE.high));
     this.mesh.count = track.stacks.length * TYRE.high;
     const q = new THREE.Quaternion(), c = new THREE.Color();
     track.stacks.forEach((s, k) => {
