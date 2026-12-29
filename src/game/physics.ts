@@ -1,6 +1,6 @@
 import { clamp, lerp, wrapAngle } from "./math";
 import { GRAVITY, type Ground, type Track } from "./track";
-import { grip, LATERAL, SURFACES, type SurfaceId, type Weather } from "./surface";
+import { grip, LATERAL, SURFACES, TRACTION, type SurfaceId, type Weather } from "./surface";
 
 export interface Controls {
   /** −1 right … 1 left */
@@ -43,11 +43,11 @@ export interface Wheel {
 }
 
 export const CAR = { len: 4.75, wid: 1.98, wheelR: 0.34, front: 1.38, rear: 1.36, track: 0.84, hcg: 0.4 };
-const M = 1150, REST = 0.62, K = 62000, C = 5200, P0 = 372000, FMAX = 11800, BRAKE = 17500, DRAG = 0.85;
+const M = 1150, REST = 0.62, K = 62000, C = 5200, P0 = 505000, FMAX = 17500, BRAKE = 33000, DRAG = 1.0;
 export const RIDE = REST - (M * GRAVITY) / 4 / K; // height of the body origin over the road at rest
 
 /** Largest useful steering angle at a speed: full lock when slow, the tyres' limit when fast. */
-export const steerReach = (v: number) => Math.min(0.62, 86 / Math.max(1, v * v) + 0.175);
+export const steerReach = (v: number) => Math.min(0.62, 105 / Math.max(1, v * v) + 0.18);
 /** Seconds off the road before the car is put back. */
 export const OFF_LIMIT = 5;
 
@@ -75,6 +75,10 @@ export class Car {
   landed = 0;
   splash = 0;
   drift = 0;
+  /** How hard the tyres are really skidding, 0..1: long slides, locked wheels, a burnout. */
+  skid = 0;
+  /** Seconds left of a gear change; the engine note dips. */
+  shift = 0;
   brakeLight = 0;
   resets = 0;
   /** Seconds spent off the road without a break, and why the car was last put back. */
@@ -82,6 +86,8 @@ export class Car {
   cut = 0;
   /** Tyre stacks knocked over in this step. */
   readonly smashed: number[] = [];
+  /** Seconds with the foot down and nowhere to go: nose against a wall or a tree. */
+  private jam = 0;
   private roadS = 0;
   private look = 0;
   readonly wheels: Wheel[];
@@ -103,7 +109,7 @@ export class Car {
     this.steer = this.steerInput = 0;
     this.idx = this.track.index(s);
     this.s = this.lastS = this.track.wrap(s); this.d = d;
-    this.fallen = 0; this.airborne = false; this.airTime = 0; this.offTime = 0; this.roadS = this.s;
+    this.fallen = 0; this.airborne = false; this.airTime = 0; this.offTime = 0; this.jam = 0; this.roadS = this.s;
   }
 
   /** Back on the road; after a ravine that is on its far side, so nobody gets stuck before it. */
@@ -157,7 +163,7 @@ export class Car {
     if (vf < -0.8 && c.throttle > 0) brake = Math.max(brake, c.throttle);
     this.brakeLight = brake > 0.05 || c.handbrake ? 1 : 0;
 
-    const drive = Math.min(FMAX, (P0 * sp.power) / Math.max(6, Math.abs(vf))) * throttle * (1 - 0.5 * Math.abs(this.steerInput) * clamp((vf - 17) / 9, 0, 1)) - (vf > -9 ? 7000 * reverse : 0);
+    const drive = Math.min(FMAX, (P0 * sp.power) / Math.max(6, Math.abs(vf))) * throttle * (1 - 0.8 * Math.abs(this.steerInput) * clamp((vf - 13) / 9, 0, 1)) - (vf > -9 ? 7000 * reverse : 0);
     const share = sp.drive === "RWD" ? [0, 0.5] : sp.drive === "FWD" ? [0.5, 0] : [0.2, 0.3];
 
     let Fx = 0, Fz = 0, Fy = 0, Tz = 0, Tp = 0, Tr = 0, contacts = 0, gaps = 0, drag = 0, splashDrag = 0, maxSlip = 0;
@@ -197,28 +203,28 @@ export class Car {
       const surf = SURFACES[gnd.surface];
       w.wet = clamp(w.wet + surf.wet * dt * (this.weather === "rain" && surf.wet < 0 ? 0.4 : 1), 0, 1);
       let mu = grip(gnd.surface, speed, w.wet, this.weather) * sp.grip * (front ? 1 : 1.06);
-      const cap = mu * N;
+      const cap = mu * N, pullCap = cap * TRACTION;
       const hold = (m / 4) / dt;
       let fl = drive * share[front ? 0 : 1];
       const want = brake * BRAKE * (front ? 0.31 : 0.19);
-      const pull = Math.abs(fl) / Math.max(1, cap);
+      const pull = Math.abs(fl) / Math.max(1, pullCap);
       w.spin = 0;
       if (want > 0) fl -= Math.sign(rf) * Math.min(want, Math.abs(rf) * hold * 0.6);
       let side = 1;
       if (c.handbrake && !front) {
         fl = -Math.sign(rf) * Math.min(cap * 0.62, Math.abs(rf) * hold * 0.6);
-        side = 0.4;
+        side = 0.24;
       }
-      if (Math.abs(fl) > cap * 0.96) {
+      if (Math.abs(fl) > pullCap * 0.96) {
         // Wheelspin or lock-up: less drive and much less side grip.
-        const over = clamp(Math.abs(fl) / Math.max(1, cap) - 0.96, 0, 1);
+        const over = clamp(Math.abs(fl) / Math.max(1, pullCap) - 0.96, 0, 1);
         if (want === 0 && pull > 0.96) w.spin = over * 12 + 2;
-        fl = Math.sign(fl) * cap * (0.96 - 0.12 * over);
+        fl = Math.sign(fl) * pullCap * (0.96 - 0.12 * over);
         side *= 0.8 - 0.2 * over;
-      } else side *= Math.sqrt(Math.max(0.12, 1 - (fl / Math.max(1, cap)) ** 2 * 0.9));
+      } else side *= Math.sqrt(Math.max(0.12, 1 - (fl / Math.max(1, pullCap)) ** 2 * 0.75));
       // Power steers the back: on the throttle a driven rear axle holds the road a little less.
       if (!front && share[1] > 0.4) side *= 1 - 0.06 * throttle * Math.abs(this.steerInput) * clamp((speed - 7) / 6, 0, 1);
-      if (!front) side *= lerp(0.6, 1, clamp((mu - 0.85) / 0.5, 0, 1));
+      if (!front) side *= lerp(0.48, 1, clamp((mu - 1.0) / 0.5, 0, 1));
       const alpha = Math.atan2(rl, Math.abs(rf) + 0.6);
       const a = Math.abs(alpha) / 0.145;
       // Tyre curve: climbs to its best at about 8 degrees of slip, then gives way softly.
@@ -237,6 +243,16 @@ export class Car {
       if (gnd.surface === "water") this.splash = Math.max(this.splash, speed);
     }
     this.drift = contacts > 1 && speed > 7 ? Math.abs(slide) : 0;
+
+    let burn = 0;
+    for (const w of this.wheels) if (w.grounded) burn = Math.max(burn, w.spin);
+    const sliding = contacts < 2 ? 0 : Math.max(
+      clamp((Math.abs(slide) - 0.15) / 0.22, 0, 1) * clamp((speed - 5) / 7, 0, 1),
+      c.handbrake && speed > 5 ? 0.8 : 0,
+      brake > 0.9 && speed > 18 && Math.abs(this.steerInput) > 0.6 ? 0.45 : 0,
+      burn > 5 && speed < 7 ? 0.7 : 0,
+    );
+    this.skid += clamp(sliding - this.skid, -dt * 5, dt * 9);
 
     const wasAir = this.airborne;
     this.airborne = contacts === 0;
@@ -258,7 +274,7 @@ export class Car {
 
     // A light hand on the yaw: the car answers the wheel at once instead of waiting for the tyres.
     if (contacts > 2 && vf > 1) {
-      const most = Math.min(vf / 5.2, 26 / Math.max(4, vf));
+      const most = Math.min(vf / 5.2, 33 / Math.max(4, vf));
       const rough = SURFACES[this.wheels[0].surface].mu / SURFACES.asphalt.mu;
       Tz += Iz * (this.steerInput * most * rough - this.wy) * (this.steerInput ? 3.2 : 1.4) * rough * (Math.abs(slide) > 0.25 || c.handbrake ? 0.25 : 1);
     }
@@ -318,6 +334,8 @@ export class Car {
       }
     } else if (contacts > 0) { this.offTime = 0; this.roadS = this.s; }
     this.cut = Math.max(0, this.cut - dt);
+    this.jam = c.throttle > 0.5 && this.speed < 1.2 && contacts > 0 ? this.jam + dt : 0;
+    if (this.jam > 2) return this.recover();
 
     this.engine(throttle, maxSlip, dt);
     this.scrape = Math.max(0, this.scrape - dt * 5);
@@ -399,11 +417,12 @@ export class Car {
   }
 
   private engine(throttle: number, slip: number, dt: number) {
-    const v = Math.abs(this.vf) + Math.min(9, slip) * throttle * 0.6;
-    const tops = [0, 11, 18, 26, 35, 45, 58];
-    if (v > tops[this.gear] * 0.97 && this.gear < 6) this.gear++;
+    const v = Math.abs(this.vf) + (Math.abs(this.vf) < 9 ? Math.min(6, slip) * throttle * 0.5 : 0);
+    const tops = [0, 14, 22, 31, 41, 52, 66];
+    if (v > tops[this.gear] * 0.97 && this.gear < 6) (this.gear++), (this.shift = 0.09);
     else if (this.gear > 1 && v < tops[this.gear - 1] * 0.72) this.gear--;
     const want = clamp(0.2 + 0.8 * (v / tops[this.gear]), 0.2, 1.04) + (this.airborne ? throttle * 0.2 : 0);
+    this.shift = Math.max(0, this.shift - dt);
     this.rpm = lerp(this.rpm, want, 1 - Math.exp(-dt * 14));
   }
 }

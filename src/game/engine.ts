@@ -106,7 +106,7 @@ export class Engine {
     this.views = [0, 1].map(() => new ViewCamera(race.track, this.world!));
     this.renderer.compile(this.scene, this.views[0].cam);
     this.now = performance.now();
-    if (attract) this.sound.hush();
+    if (attract) this.sound.hush(); else this.sound.prepare(race.cars);
   }
 
   private unload() {
@@ -211,7 +211,7 @@ export class Engine {
       v.getWorldDirection(look);
       const ear = mine.length > 1 ? { x: (mine[0].x + mine[1].x) / 2, z: (mine[0].z + mine[1].z) / 2, yaw: 0 } : { x: v.position.x, z: v.position.z, yaw: Math.atan2(look.x, look.z) };
       if (this.cameras[0] === "map" && mine[0]) { ear.x = mine[0].x; ear.z = mine[0].z; }
-      this.sound.frame(race.cars, mine, this.ctl.map((c) => (race.time < 0 ? c.throttle * 0.7 : c.throttle)), ear);
+      this.sound.frame(race.cars, mine, this.ctl.map((c) => (c.throttle)), ear);
       if (race.time < 0) mine.forEach((c, i) => (c.rpm = lerp(c.rpm, 0.2 + this.ctl[i].throttle * 0.7, 0.12)));
     }
     if (race.over && !this.done) { this.done = true; this.onOver(this.hud()); }

@@ -24,9 +24,9 @@ export const EXPERT: Brain = trained.expert;
  * drive the same cars with the same tyres as you: there is no hidden power or grip.
  */
 export const LEVELS: Record<Level, { pace: [number, number]; error: number; wander: number; follow: number }> = {
-  easy: { pace: [0.48, 0.64], error: 0.05, wander: 0.7, follow: 0.07 },
-  medium: { pace: [0.56, 0.72], error: 0.03, wander: 0.45, follow: 0.06 },
-  hard: { pace: [0.7, 0.85], error: 0.012, wander: 0.2, follow: 0.03 },
+  easy: { pace: [0.46, 0.61], error: 0.05, wander: 0.7, follow: 0.07 },
+  medium: { pace: [0.53, 0.68], error: 0.03, wander: 0.45, follow: 0.06 },
+  hard: { pace: [0.64, 0.79], error: 0.012, wander: 0.2, follow: 0.03 },
 };
 
 export const RAYS = [-1.25, -0.8, -0.45, -0.2, 0, 0.2, 0.45, 0.8, 1.25];

@@ -23,5 +23,5 @@ export const loadPrefs = (): Prefs => {
 function localStorageHas(k: string) { try { return localStorage.getItem(`nitroblitz:${k}`) !== null; } catch { return false; } }
 export const savePrefs = (p: Prefs) => write("prefs", p);
 export type Bests = Record<string, number>;
-export const loadBests = () => read<Bests>("best2", {});
-export const saveBests = (b: Bests) => write("best2", b);
+export const loadBests = () => read<Bests>("best3", {});
+export const saveBests = (b: Bests) => write("best3", b);

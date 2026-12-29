@@ -1,7 +1,7 @@
 import { clamp, lerp } from "./math";
 import { CAR } from "./physics";
 import { GRAVITY, type Track } from "./track";
-import { grip, LATERAL, type Weather } from "./surface";
+import { grip, LATERAL, TRACTION, type Weather } from "./surface";
 
 /** The racing line: lateral place and best speed for every metre of the lap. */
 export interface RacingLine {
@@ -77,7 +77,7 @@ export function racingLine(t: Track, weather: Weather): RacingLine {
   }
   const free = (i: number, v: number) => {
     const m = mu(i, v) * (GRAVITY + 1.3e-3 * v * v);
-    return Math.sqrt(Math.max(0.04, 1 - ((v * v * Math.abs(k[i])) / (m * LATERAL)) ** 2)) * m;
+    return Math.sqrt(Math.max(0.04, 1 - ((v * v * Math.abs(k[i])) / (m * LATERAL)) ** 2)) * m * TRACTION;
   };
   const flight = new Uint8Array(n);
   for (const j of t.jumps) span(j.a - 3, j.b + 14, (i) => (flight[i] = 1));
@@ -89,7 +89,7 @@ export function racingLine(t: Track, weather: Weather): RacingLine {
     }
     for (let q = 0; q < 2 * n; q++) {
       const i = q % n, j = (i + 1) % n;
-      const acc = flight[i] ? 0 : Math.min(free(i, speed[i]) * 0.6, 9.6, 310 / Math.max(6, speed[i])) - speed[i] * speed[i] * 0.0007;
+      const acc = flight[i] ? 0 : Math.min(free(i, speed[i]) * 0.6, 14, 420 / Math.max(6, speed[i])) - speed[i] * speed[i] * 0.0009;
       speed[j] = Math.min(speed[j], Math.sqrt(Math.max(4, speed[i] ** 2 + 2 * acc * seg[i])));
     }
   }

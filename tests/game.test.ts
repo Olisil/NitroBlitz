@@ -58,6 +58,25 @@ describe("handling and the edges of the road", () => {
   });
 });
 
+it("plain fast driving is not a skid; a handbrake slide is", () => {
+  const t = new Track(TRACKS[0]), c = new Car(SPECS[0], t, "dry");
+  c.place(t.startS, 0, 10);
+  let most = 0;
+  for (let i = 0; i < 150; i++) { c.step(DT, go); most = Math.max(most, c.skid); }
+  expect(most).toBeLessThan(0.06);
+  c.place(t.startS, 0, 22);
+  for (let i = 0; i < 40; i++) c.step(DT, { ...go, steer: 1, handbrake: true });
+  expect(c.skid).toBeGreaterThan(0.5);
+});
+
+it("a car nosed into a wall with the foot down is set straight", () => {
+  const t = new Track(TRACKS[0]), c = new Car(SPECS[0], t, "dry");
+  c.place(t.startS - 10, 5.5, 0);
+  c.yaw += Math.PI / 2;
+  for (let i = 0; i < 120 * 5 && !c.resets; i++) c.step(DT, go);
+  expect(c.resets).toBe(1);
+});
+
 it("tyres get wet in a brook and dry again on the road", () => {
   const t = new Track(TRACKS[1]), c = new Car(SPECS[1], t, "dry"), st = t.streams[0];
   c.place(st.a - 8, 0, 14);

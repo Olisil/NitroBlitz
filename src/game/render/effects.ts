@@ -69,6 +69,9 @@ export class Particles {
   }
 }
 
+/** Linear-light colours, matched to the drawn ground. */
+const DUST: Record<"dirt" | "gravel" | "grass", [number, number, number]> = { dirt: [0.235, 0.135, 0.062], gravel: [0.36, 0.27, 0.15], grass: [0.2, 0.19, 0.07] };
+
 const MARKS = 9000;
 /** Rubber left by sliding tyres, and wet tracks out of puddles and brooks. */
 export class Skids {
@@ -126,18 +129,24 @@ export class CarEffects {
       const slide = clamp((w.slip - 2) / 7, 0, 1), rear = i > 1 ? 1 : 0.5;
       const s = w.surface;
       if (s === "asphalt" || s === "kerb") {
-        if (slide > 0.05 && w.wet < 0.5 && this.weather === "dry" && chance(70 * slide * rear)) {
+        // Smoke and rubber only when the tyres really skid.
+        const skid = car.skid * (i > 1 ? 1 : 0.45);
+        if (skid > 0.12 && w.wet < 0.5 && this.weather === "dry" && chance(75 * skid)) {
           const g = 0.78 + r() * 0.16;
-          fx.emit(x + j() * 0.3, y + 0.15, z + j() * 0.3, car.vx * 0.22 + j() * 1.6, 0.7 + r() * 0.9, car.vz * 0.22 + j() * 1.6, [g, g, g * 1.02], 0.2 + 0.25 * slide, 0.7, 2.6, 1.1 + r() * 1.3);
+          fx.emit(x + j() * 0.3, y + 0.15, z + j() * 0.3, car.vx * 0.22 + j() * 1.6, 0.7 + r() * 0.9, car.vz * 0.22 + j() * 1.6, [g, g, g * 1.02], 0.16 + 0.26 * skid, 0.7, 2.8, 1.1 + r() * 1.3);
         }
         const wetTrack = w.wet > 0.12 ? w.wet * 0.42 : 0;
-        this.skids.mark(w, x, y, z, dx, dz, Math.max(slide * 0.62 * (1 - w.wet * 0.7), wetTrack), [0.02, 0.02, 0.025]);
+        this.skids.mark(w, x, y, z, dx, dz, Math.max((skid > 0.08 ? skid : 0) * 0.68 * (1 - w.wet * 0.7), wetTrack), [0.02, 0.02, 0.025]);
         if (this.weather === "rain" && v > 7 && chance(v * 1.3 * rear)) this.spray(x, y, z, car, 0.35);
       } else if (s === "grass" || s === "gravel" || s === "dirt") {
         const dusty = s !== "grass";
-        if (v > 3 && chance((dusty ? 34 : 16) * rear * (0.4 + slide)))
-          fx.emit(x, y + 0.1, z, car.vx * 0.25 + j() * 2, 0.7 + r(), car.vz * 0.25 + j() * 2, dusty ? [0.66, 0.57, 0.43] : [0.42, 0.42, 0.26], s === "dirt" ? 0.42 : 0.34, 0.6, s === "dirt" ? 3.4 : 2.2, 0.9 + r() * (s === "dirt" ? 1.5 : 0.8));
-        if (v > 5 && chance(18 * rear)) fx.emit(x, y + 0.1, z, car.vx * 0.5 + j() * 3, 2 + r() * 2.5, car.vz * 0.5 + j() * 3, dusty ? [0.5, 0.42, 0.32] : [0.24, 0.3, 0.1], 0.95, 0.13, 0, 0.8, 11);
+        // Dust has the colour of the ground it comes from.
+        const pick = s === "dirt" ? DUST.dirt : s === "gravel" ? DUST.gravel : DUST.grass, shade = 0.88 + r() * 0.24;
+        const dust: [number, number, number] = [pick[0] * shade, pick[1] * shade, pick[2] * shade];
+        const stir = clamp(v / 22, 0, 1) * 0.6 + car.skid * 0.9 + slide * 0.3;
+        if (v > 2.5 && chance((dusty ? 46 : 14) * rear * (0.25 + stir)))
+          fx.emit(x + j() * 0.4, y + 0.12, z + j() * 0.4, car.vx * 0.22 + j() * 2.2, 0.6 + r() * 1.1, car.vz * 0.22 + j() * 2.2, dust, dusty ? 0.3 + 0.22 * Math.min(1, stir) : 0.25, 0.65, dusty ? 3.4 : 2, 0.9 + r() * (dusty ? 1.6 : 0.7));
+        if (v > 5 && chance(18 * rear)) fx.emit(x, y + 0.1, z, car.vx * 0.5 + j() * 3, 2 + r() * 2.5, car.vz * 0.5 + j() * 3, [dust[0] * 0.6, dust[1] * 0.6, dust[2] * 0.6], 0.95, 0.13, 0, 0.8, 11);
         this.skids.mark(w, x, y, z, dx, dz, 0.34, dusty ? [0.3, 0.24, 0.17] : [0.17, 0.14, 0.07]);
       } else if (s === "snow" || s === "powder") {
         if (v > 3 && chance((8 + 50 * slide) * rear)) fx.emit(x, y + 0.1, z, car.vx * 0.3 + j() * 2, 0.8 + r() * 1.2, car.vz * 0.3 + j() * 2, [0.94, 0.97, 1], 0.3, 0.5, 2.1, 0.8 + r() * 0.7);

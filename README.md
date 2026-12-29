@@ -34,6 +34,7 @@ The footer's version comes from `package.json`.
 | Computer drivers and the three levels | `src/game/ai.ts`, `src/game/trained.json` |
 | Laps, grid, results | `src/game/race.ts` |
 | World, cars, effects, cameras | `src/game/render/` |
+| Engines: cylinder firings through an exhaust, looped at six revs | `src/game/enginesound.ts` |
 | Sound (all synthesised), keys, gamepads | `src/game/audio.ts`, `src/game/input.ts` |
 
 The computer drivers use the same cars and tyres as the players. `npx tsx tools/train.ts`
