@@ -13,6 +13,7 @@ import { boardKey } from "../lib/boards";
 import type { Boards } from "../lib/scores";
 import type { Bests, Prefs } from "../lib/store";
 import { CarPreview } from "./CarPreview";
+import { Wordmark } from "./Logo";
 import { Segmented, Stepper, Swatch, TrackMap } from "./ui";
 
 export function traits(d: TrackDef, lang: Lang) {
@@ -77,7 +78,7 @@ export function Menu({ lang, prefs, bests, boards, set, onStart, onScores }: { l
     <>
     <div className="menu">
       <section className="panel garage" aria-label={t("car")}>
-        <h1>NitroBlitz</h1>
+        <h1><Wordmark /></h1>
         <p className="muted">{t("intro")}</p>
         <Segmented label={t("players")} value={prefs.players} options={[{ id: 1 as const, text: t("one") }, { id: 2 as const, text: t("two") }]} onChange={(v) => setPlayers(v as 1 | 2)} wide />
         {prefs.players === 2 ? (

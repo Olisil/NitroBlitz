@@ -14,13 +14,15 @@ html.dark-mode {
 h1 { font-size: 34px; line-height: 38px; }
 h2 { font-size: 26px; line-height: 32px; }
 p { margin: 0; }
+.menu h1 { line-height: 0; color: var(--accent); }
+.menu h1 svg { display: block; height: 46px; width: auto; }
 .muted { color: var(--text-secondary); }
 .small { font-size: 13px; line-height: 19px; }
 
 .app { display: flex; flex-direction: column; height: 100dvh; min-height: 420px; overflow: hidden; }
 .app .home-header { flex: none; position: relative; top: 0; }
-.app-logo { align-items: center; gap: 10px; color: var(--persist-signal-green); text-decoration: none; }
-.app-wordmark { font-family: var(--headings); font-size: 21px; line-height: 25px; white-space: nowrap; }
+.app-logo { align-items: flex-end; gap: 7px; color: var(--persist-signal-green); text-decoration: none; }
+.app-wordmark { display: block; height: 26.2px; width: auto; }
 .app-header .segmented.lang { height: 40px; border-color: var(--persist-signal-green); }
 .app-header .segmented.lang button { min-width: 36px; color: var(--persist-text-bright); }
 .app-header .segmented.lang button:hover:not(.on) { background: rgba(230, 230, 230, 0.14); }
@@ -172,11 +174,11 @@ kbd { display: inline-block; min-width: 26px; padding: 1px 7px; border: 1px soli
 
 @container (max-width: 1100px) { .menu { grid-template-columns: minmax(270px, 330px) minmax(0, 1fr); gap: 10px; padding: 10px; } }
 @container (max-height: 640px) {
-  .menu .panel { padding: 14px 16px; gap: 8px; } .car-preview { height: 112px; } .garage > .muted { display: none; } h1 { font-size: 28px; line-height: 32px; }
+  .menu .panel { padding: 14px 16px; gap: 8px; } .car-preview { height: 112px; } .garage > .muted { display: none; } .menu h1 svg { height: 38px; }
   .track-traits { display: none; } .options { gap: 6px 12px; } .menu { align-items: start; }
 }
 @media (max-width: 860px) {
-  .hide-narrow { display: none; } .app-wordmark { font-size: 18px; }
+  .hide-narrow { display: none; }
   .menu { grid-template-columns: minmax(0, 1fr); align-items: start; } .tracks { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .menu { padding-bottom: 84px; } .setup { order: -1; } .setup .menu-foot { display: none; }
   .menu-bar { display: block; position: absolute; inset: auto 10px 10px; z-index: 2; padding: 8px; background: var(--bg-page); border-radius: 10px; box-shadow: 0 4px 24px rgba(0, 0, 0, 0.35); }
